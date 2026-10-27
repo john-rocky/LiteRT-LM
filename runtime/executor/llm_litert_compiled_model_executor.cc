@@ -3099,7 +3099,14 @@ absl::Status LlmLiteRtCompiledModelExecutorDynamic::DecodeInternal(
   int current_kv_len = litert_state->GetNumEntries();
 
   if (current_kv_len <= llm_context_->runtime_state().current_step - 1) {
-    int entries_to_add = kv_increament_size_;
+    // A resize reallocates and copies the whole KV cache, so grow it by an
+    // eighth of its length, with a minimum of kv_increment_size. Decoding n
+    // tokens resizes O(log n) times instead of n / kv_increment_size times.
+    // A larger fraction leaves more unused entries that take memory and
+    // that every decode step still processes as masked entries.
+    constexpr int kKvCacheGrowthDivisor = 8;
+    int entries_to_add = std::max(static_cast<int>(kv_increament_size_),
+                                  current_kv_len / kKvCacheGrowthDivisor);
     int new_kv_len = current_kv_len + entries_to_add;
     LITERT_RETURN_IF_ERROR(litert_state->Resize(
         *compiled_model_, kDecodeSignatureRunner, new_kv_len));
