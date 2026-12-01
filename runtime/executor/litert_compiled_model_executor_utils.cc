@@ -585,7 +585,7 @@ GetOptimizedPrefillWorkGroups(
   // Instead, we use a "cautious greedy" approach. We greedily fill with the
   // largest sequence length possible. For the remainder, we evaluate whether to
   // pack it into smaller chunks or "cautiously" upgrade it. If the remainder is
-  // at least half of the current sequence length, it is upgraded to use an
+  // more than half of the current sequence length, it is upgraded to use an
   // extra full-sized chunk to prevent excessive fragmentation.
   //
   // An exception is made for models that have sequence lengths that are within
@@ -598,7 +598,7 @@ GetOptimizedPrefillWorkGroups(
   // 1. input_length = 640, prefill_runner_set = {512, 128, 32}
   //    work_groups = {{"sig_512", 512}, {"sig_128", 128}}
   // 2. input_length = 768, prefill_runner_set = {512, 128, 32}
-  //    work_groups = {{"sig_512", 512}, {"sig_512", 256}}
+  //    work_groups = {{"sig_512", 512}, {"sig_128", 128}, {"sig_128", 128}}
   // 3. input_length = 592, prefill_runner_set = {512, 128, 32}
   //    work_groups = {{"sig_512", 512}, {"sig_128", 80}}
   // 4. input_length = 130, prefill_runner_set = {512, 128}
@@ -671,9 +671,9 @@ GetOptimizedPrefillWorkGroups(
       //   comfortably in the next sequence length, so let the smaller runners
       //   handle it.
       continue;
-    } else if (input_length * 2 >= cur_seq_len &&
+    } else if (input_length * 2 > cur_seq_len &&
                cur_seq_len <= current_remaining_capacity) {
-      // Check cautious threshold rule: if remainder >= cur_seq_len / 2
+      // Check cautious threshold rule: if remainder > cur_seq_len / 2
       //   Cover with the current sequence length runner.
       work_groups.push_back(std::make_pair(it->second, input_length));
       current_remaining_capacity -= cur_seq_len;

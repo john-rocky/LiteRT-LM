@@ -431,11 +431,35 @@ TEST(LlmLiteRTCompiledModelExecutorUtilsTest,
      GetOptimizedPrefillWorkGroups_CautiousUpgradeTopLevel) {
   SortedPrefillSignatureMap prefill_runner_set = {
       {512, "prefill_512"}, {128, "prefill_128"}, {32, "prefill_32"}};
-  // Remainder 256 >= 512/2 -> Upgrade to 512
+  // Remainder 288 > 512/2 -> Upgrade to 512
+  ASSERT_OK_AND_ASSIGN(auto work_groups,
+                       GetOptimizedPrefillWorkGroups(prefill_runner_set, 800));
+  EXPECT_THAT(work_groups,
+              ElementsAre(Pair("prefill_512", 512), Pair("prefill_512", 288)));
+}
+
+TEST(LlmLiteRTCompiledModelExecutorUtilsTest,
+     GetOptimizedPrefillWorkGroups_ExactHalfRemainderCascades) {
+  SortedPrefillSignatureMap prefill_runner_set = {
+      {512, "prefill_512"}, {128, "prefill_128"}, {32, "prefill_32"}};
+  // Remainder 256 == 512/2 -> Cascade to 2x 128
   ASSERT_OK_AND_ASSIGN(auto work_groups,
                        GetOptimizedPrefillWorkGroups(prefill_runner_set, 768));
   EXPECT_THAT(work_groups,
-              ElementsAre(Pair("prefill_512", 512), Pair("prefill_512", 256)));
+              ElementsAre(Pair("prefill_512", 512), Pair("prefill_128", 128),
+                          Pair("prefill_128", 128)));
+}
+
+TEST(LlmLiteRTCompiledModelExecutorUtilsTest,
+     GetOptimizedPrefillWorkGroups_ExactHalfCascades) {
+  SortedPrefillSignatureMap prefill_runner_set = {{1024, "prefill_1024"},
+                                                  {128, "prefill_128"}};
+  // For 512 tokens, the GPU path cascades to 4x 128 instead of 1x 1024.
+  ASSERT_OK_AND_ASSIGN(auto work_groups,
+                       GetOptimizedPrefillWorkGroups(prefill_runner_set, 512));
+  EXPECT_THAT(work_groups,
+              ElementsAre(Pair("prefill_128", 128), Pair("prefill_128", 128),
+                          Pair("prefill_128", 128), Pair("prefill_128", 128)));
 }
 
 TEST(LlmLiteRTCompiledModelExecutorUtilsTest,
