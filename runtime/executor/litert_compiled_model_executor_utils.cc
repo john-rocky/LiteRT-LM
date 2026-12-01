@@ -1144,10 +1144,10 @@ absl::Status SetCommonGpuOptions(
           ? executor_settings.GetActivationDataType().value()
           : fallback_activation_data_type.value_or(ActivationDataType::FLOAT32);
   // Mixed precision setting overrides the activation data type setting. The
-  // underlying delegate uses fp32 precision to represent mixed precision, so we
-  // set it to fp32 here.
-  if (executor_settings.IsMixedPrecisionEnabled() ||
-      activation_type == ActivationDataType::FLOAT32) {
+  // GPU delegate runs mixed precision as fp16 with fp32 accumulation.
+  if (executor_settings.IsMixedPrecisionEnabled()) {
+    gpu_options.SetPrecision(GpuOptions::Precision::kFp16WithFp32Accum);
+  } else if (activation_type == ActivationDataType::FLOAT32) {
     gpu_options.SetPrecision(GpuOptions::Precision::kFp32);
   } else {
     // For FLOAT16, INT16, and INT8 activation data types, calculation

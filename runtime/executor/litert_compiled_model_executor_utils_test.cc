@@ -2523,21 +2523,35 @@ TEST(LlmLiteRTCompiledModelExecutorUtilsTest,
   DummyExecutorSettings executor_settings;
   executor_settings.SetEnableMixedPrecision(true);
 
-  // Mixed precision overrides FLOAT16 fallback to FP32.
+  // Mixed precision overrides FLOAT16 fallback to FP16 with FP32 accumulation.
   {
     LITERT_ASSERT_OK_AND_ASSIGN(auto gpu_options, litert::GpuOptions::Create());
     EXPECT_OK(SetCommonGpuOptions(executor_settings, gpu_options,
                                   ActivationDataType::FLOAT16));
-    EXPECT_EQ(GetGpuPrecision(gpu_options), kLiteRtDelegatePrecisionFp32);
+    EXPECT_EQ(GetGpuPrecision(gpu_options),
+              kLiteRtDelegatePrecisionFp16WithFp32Accum);
   }
 
-  // Mixed precision overrides explicit FLOAT16 activation type to FP32.
+  // Mixed precision overrides explicit FLOAT16 activation type to FP16 with
+  // FP32 accumulation.
   {
     LITERT_ASSERT_OK_AND_ASSIGN(auto gpu_options, litert::GpuOptions::Create());
     executor_settings.SetActivationDataType(ActivationDataType::FLOAT16);
     EXPECT_OK(SetCommonGpuOptions(executor_settings, gpu_options,
                                   ActivationDataType::FLOAT16));
-    EXPECT_EQ(GetGpuPrecision(gpu_options), kLiteRtDelegatePrecisionFp32);
+    EXPECT_EQ(GetGpuPrecision(gpu_options),
+              kLiteRtDelegatePrecisionFp16WithFp32Accum);
+  }
+
+  // Mixed precision overrides explicit FLOAT32 activation type, which a model
+  // declaring "fp32_fp16" gets, to FP16 with FP32 accumulation.
+  {
+    LITERT_ASSERT_OK_AND_ASSIGN(auto gpu_options, litert::GpuOptions::Create());
+    executor_settings.SetActivationDataType(ActivationDataType::FLOAT32);
+    EXPECT_OK(SetCommonGpuOptions(executor_settings, gpu_options,
+                                  ActivationDataType::FLOAT32));
+    EXPECT_EQ(GetGpuPrecision(gpu_options),
+              kLiteRtDelegatePrecisionFp16WithFp32Accum);
   }
 }
 

@@ -2516,9 +2516,11 @@ LlmLiteRtCompiledModelExecutorStatic::Create(
     use_generic_npu_compiler_plugin =
         npu_config.ok() && npu_config->use_generic_litert_compiler_plugin;
   }
+  // GPU mixed precision runs in FP16, so use FP16 logits and FP16-safe masks.
   bool use_fp16_precision =
-      activation_data_type == ActivationDataType::FLOAT16 &&
-      backend == Backend::GPU;
+      backend == Backend::GPU &&
+      (activation_data_type == ActivationDataType::FLOAT16 ||
+       executor_settings.IsMixedPrecisionEnabled());
 
   std::string prefill_signature_key;
   const auto& selected = executor_settings.GetSelectedSignatures();
@@ -2592,7 +2594,7 @@ LlmLiteRtCompiledModelExecutorStatic::Create(
     // If we are using the GPU sampler and the model is compiled with FP16
     // precision, we force the output logits to be FP16 as the
     // GPU sampler supports FP16 inputs.
-    // If we use CPU sampler or the model is executed with FP32 / mixed
+    // If we use CPU sampler or the model is executed with FP32
     // precision, we will keep the logits in FP32
     auto sampler_backend = GetSamplerBackend(executor_settings);
 
