@@ -145,6 +145,9 @@ absl::Status MainHelper(int argc, char** argv) {
   if (visual_token_budget > 0) {
     engine_settings.SetMaxVisionTokensPerImage(visual_token_budget);
   }
+  if (const auto size = absl::GetFlag(FLAGS_gpu_kernel_batch_size)) {
+    ABSL_RETURN_IF_ERROR(engine_settings.SetGpuKernelBatchSize(*size));
+  }
   ABSL_ASSIGN_OR_RETURN(auto use_ir_model,
                         litert::lm::GetUseIrModelFromString(
                             absl::GetFlag(FLAGS_gpu_use_ir_model)));
