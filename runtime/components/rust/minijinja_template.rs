@@ -78,11 +78,34 @@ fn detect_capabilities(source: &str) -> ffi::ChatTemplateCapabilities {
     }
 }
 
+// The cxx bridge aborts the process if a Rust function called from C++ unwinds.
+// Convert panics during template compilation or rendering to the same string error type
+// used for ordinary template errors.
+fn catch_panic<T, E: std::fmt::Display>(
+    f: impl FnOnce() -> Result<T, E> + std::panic::UnwindSafe,
+) -> Result<T, String> {
+    match std::panic::catch_unwind(f) {
+        Ok(result) => result.map_err(|e| e.to_string()),
+        Err(payload) => {
+            let message = if let Some(s) = payload.downcast_ref::<&str>() {
+                s.to_string()
+            } else if let Some(s) = payload.downcast_ref::<String>() {
+                s.clone()
+            } else {
+                "unknown panic".to_string()
+            };
+            Err(format!("Template engine panicked: {message}"))
+        }
+    }
+}
+
 fn new_minijinja_template(source: String) -> Box<MinijinjaTemplate> {
-    let env = Environment::new();
-    let creation_error = match env.template_from_str(&source) {
-        Ok(_) => String::new(),
-        Err(e) => e.to_string(),
+    let creation_error = match catch_panic(|| {
+        let env = Environment::new();
+        env.template_from_str(&source).map(|_| ())
+    }) {
+        Ok(()) => String::new(),
+        Err(e) => e,
     };
 
     let caps = detect_capabilities(&source);
@@ -213,6 +236,8 @@ fn create_env() -> Result<Environment<'static>, minijinja::Error> {
     env.add_filter("lstrip", lstrip);
     env.add_filter("rstrip", rstrip);
     env.add_test("none", is_none);
+    #[cfg(all(test, panic = "unwind"))]
+    env.add_function("test_panic", || -> String { panic!("test callback panicked") });
     Ok(env)
 }
 
@@ -358,11 +383,9 @@ fn collect_template_local_definitions<'a>(source: &'a str) -> std::collections::
 
 impl MinijinjaTemplate {
     fn apply(&self, inputs_json: String) -> ffi::ApplyResult {
-        match self.apply_impl(inputs_json) {
+        match catch_panic(|| self.apply_impl(inputs_json)) {
             Ok(s) => ffi::ApplyResult { content: s, error: String::new(), is_ok: true },
-            Err(e) => {
-                ffi::ApplyResult { content: String::new(), error: e.to_string(), is_ok: false }
-            }
+            Err(e) => ffi::ApplyResult { content: String::new(), error: e, is_ok: false },
         }
     }
 
@@ -690,5 +713,38 @@ mod tests {
         let res = wrapper.get_undeclared_variables();
         assert!(!res.is_ok);
         assert!(!res.error.is_empty());
+    }
+
+    // catch_unwind catches nothing in a build with panic=abort.
+    #[cfg(panic = "unwind")]
+    #[test]
+    fn test_catch_panic() {
+        let res: Result<(), String> = catch_panic(|| -> Result<(), String> { panic!("boom") });
+        assert_eq!(res.unwrap_err(), "Template engine panicked: boom");
+
+        let res: Result<(), String> =
+            catch_panic(|| -> Result<(), String> { panic!("index {} is out of bounds", 3) });
+        assert_eq!(res.unwrap_err(), "Template engine panicked: index 3 is out of bounds");
+
+        assert_eq!(catch_panic(|| Err::<(), _>("render error")).unwrap_err(), "render error");
+        assert_eq!(catch_panic(|| Ok::<_, String>(7)).unwrap(), 7);
+    }
+
+    #[cfg(panic = "unwind")]
+    #[test]
+    fn test_apply_returns_error_on_panic() {
+        let source = "{% if messages %}ok{% else %}{{ test_panic() }}{% endif %}";
+        let wrapper = new_minijinja_template(source.to_string());
+        assert!(wrapper.creation_error.is_empty());
+
+        let res = wrapper.apply(json!({ "messages": [] }).to_string());
+        assert!(!res.is_ok);
+        assert!(res.content.is_empty());
+        assert_eq!(res.error, "Template engine panicked: test callback panicked");
+
+        let res = wrapper.apply(json!({ "messages": [{ "role": "user" }] }).to_string());
+        assert!(res.is_ok);
+        assert!(res.error.is_empty());
+        assert_eq!(res.content, "ok");
     }
 }
