@@ -25,6 +25,8 @@ filegroup(
         ["*"],
         exclude = [
             "BUILD",
+            "generate_test_lm_dynamic_small.py",
+            "generate_test_lm_dynamic_small.sh",
         ],
     ),
 )
