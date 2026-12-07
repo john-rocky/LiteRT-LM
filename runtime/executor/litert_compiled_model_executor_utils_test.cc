@@ -2540,22 +2540,33 @@ TEST(LlmLiteRTCompiledModelExecutorUtilsTest,
   DummyExecutorSettings executor_settings;
   executor_settings.SetEnableMixedPrecision(true);
 
-  // Mixed precision overrides FLOAT16 fallback to FP32.
-  {
+  for (auto type : {std::optional<ActivationDataType>(),
+                    std::optional{ActivationDataType::FLOAT16},
+                    std::optional{ActivationDataType::FLOAT32}}) {
+    if (type) executor_settings.SetActivationDataType(*type);
     LITERT_ASSERT_OK_AND_ASSIGN(auto gpu_options, litert::GpuOptions::Create());
-    EXPECT_OK(SetCommonGpuOptions(executor_settings, gpu_options,
+    ASSERT_OK(SetCommonGpuOptions(executor_settings, gpu_options,
                                   ActivationDataType::FLOAT16));
     EXPECT_EQ(GetGpuPrecision(gpu_options), kLiteRtDelegatePrecisionFp32);
   }
+}
 
-  // Mixed precision overrides explicit FLOAT16 activation type to FP32.
-  {
-    LITERT_ASSERT_OK_AND_ASSIGN(auto gpu_options, litert::GpuOptions::Create());
-    executor_settings.SetActivationDataType(ActivationDataType::FLOAT16);
-    EXPECT_OK(SetCommonGpuOptions(executor_settings, gpu_options,
-                                  ActivationDataType::FLOAT16));
-    EXPECT_EQ(GetGpuPrecision(gpu_options), kLiteRtDelegatePrecisionFp32);
-  }
+TEST(LlmLiteRTCompiledModelExecutorUtilsTest,
+     SetCommonGpuOptions_ExplicitFp16Fp32Accum) {
+  DummyExecutorSettings settings;
+  ASSERT_OK(settings.SetBackend(Backend::GPU));
+  ASSERT_OK(settings.ApplyActivationPreference("fp16_fp32_accum"));
+  LITERT_ASSERT_OK_AND_ASSIGN(auto options, litert::GpuOptions::Create());
+  ASSERT_OK(SetCommonGpuOptions(settings, options));
+  EXPECT_EQ(GetGpuPrecision(options), kLiteRtDelegatePrecisionFp16WithFp32Accum);
+
+  settings.SetEnableMixedPrecision(true);
+  ASSERT_OK(SetCommonGpuOptions(settings, options));
+  EXPECT_EQ(GetGpuPrecision(options), kLiteRtDelegatePrecisionFp32);
+  settings.SetEnableMixedPrecision(false);
+  settings.SetActivationDataType(ActivationDataType::FLOAT32);
+  ASSERT_OK(SetCommonGpuOptions(settings, options));
+  EXPECT_EQ(GetGpuPrecision(options), kLiteRtDelegatePrecisionFp32);
 }
 
 // A fake ModelResources whose weight-section lookup and backing file can be
