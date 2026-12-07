@@ -368,15 +368,17 @@ LlmLiteRtMtpDrafter::Create(
       LiteRtLogitMaskRunner::Create(env, GetHwAcceleratorForBackend(backend)));
 
   auto attn_params = GetAttentionMaskParams(executor_metadata);
-  attn_params.use_fp16_mask_value = executor_settings.UsesGpuFp16WithFp32Accum();
+  // Give the fp16-safe mask value only with fp16 with fp32 accumulation; the
+  // mask value for every other activation type stays as it was.
+  attn_params.use_fp16_mask_value =
+      executor_settings.UsesGpuFp16WithFp32Accum();
   return absl::WrapUnique(new LlmLiteRtMtpDrafter(
       std::move(mtp_drafter_model), std::move(drafter_signature), base_model,
       base_model_desc, embedding_manager, std::move(verifier),
       std::move(drafter_sampler), std::move(kv_cache_input_names),
       std::move(mtp_drafter_input_buffers),
       std::move(mtp_drafter_output_buffers), std::move(drafter_id_tensor),
-      num_draft_steps, std::move(drafter_model_signatures),
-      attn_params,
+      num_draft_steps, std::move(drafter_model_signatures), attn_params,
       std::move(drafter_mask_runner)));
 }
 
@@ -410,10 +412,10 @@ absl::Status LlmLiteRtMtpDrafter::PrepareDrafterInputBuffers(
   if (drafter_signatures_.input_attn_mask.has_value()) {
     auto& mask_buf =
         active_drafter_input_buffers_[*drafter_signatures_.input_attn_mask];
-    ABSL_RETURN_IF_ERROR(
-        InitializeAndFillAttentionMask(mask_buf, attn_params_.use_fp16_mask_value,
-                                       /*start_timestep=*/position,
-                                       /*steps=*/1, attn_params_.global_type));
+    ABSL_RETURN_IF_ERROR(InitializeAndFillAttentionMask(
+        mask_buf, attn_params_.use_fp16_mask_value,
+        /*start_timestep=*/position,
+        /*steps=*/1, attn_params_.global_type));
   }
   if (drafter_signatures_.input_attn_mask_local.has_value()) {
     auto& mask_buf = active_drafter_input_buffers_[*drafter_signatures_

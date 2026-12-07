@@ -678,13 +678,15 @@ absl::StatusOr<std::unique_ptr<LlmLiteRtVerifier>> LlmLiteRtVerifier::Create(
     };
   }
   auto attn_params = GetAttentionMaskParams(executor_metadata);
-  attn_params.use_fp16_mask_value = executor_settings.UsesGpuFp16WithFp32Accum();
+  // Give the fp16-safe mask value only with fp16 with fp32 accumulation; the
+  // mask value for every other activation type stays as it was.
+  attn_params.use_fp16_mask_value =
+      executor_settings.UsesGpuFp16WithFp32Accum();
   return absl::WrapUnique(new LlmLiteRtVerifier(
       env, std::move(signature), std::move(pass_runner), embedding_lookup,
       per_layer_embedding_lookup, width, vocab_size, pad_token_id,
-      std::move(signatures), attn_params,
-      logits_data_type, sampler_backend, std::move(sampler),
-      std::move(mask_runner), std::move(output_buffers),
+      std::move(signatures), attn_params, logits_data_type, sampler_backend,
+      std::move(sampler), std::move(mask_runner), std::move(output_buffers),
       std::move(active_input_buffers), std::move(active_output_buffers),
       std::move(id_tensor)));
 }

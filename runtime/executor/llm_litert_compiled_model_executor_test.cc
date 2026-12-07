@@ -23,6 +23,7 @@
 #include <filesystem>  // NOLINT: Required for path manipulation.
 #include <fstream>
 #include <functional>
+#include <ios>
 #include <iterator>
 #include <limits>
 #include <memory>
@@ -728,19 +729,22 @@ std::vector<uint8_t> PrecisionTestModel(bool drafter, bool local_mask) {
   std::ifstream file(path, std::ios::binary);
   std::vector<uint8_t> bytes(std::istreambuf_iterator<char>(file), {});
   if (bytes.empty()) return {};
-  std::unique_ptr<tflite::ModelT> model(tflite::GetModel(bytes.data())->UnPack());
+  std::unique_ptr<tflite::ModelT> model(
+      tflite::GetModel(bytes.data())->UnPack());
   if (drafter) {
     auto& signatures = model->signature_defs;
     signatures.erase(std::remove_if(signatures.begin(), signatures.end(),
                                     [](const auto& signature) {
-                                      return signature->signature_key != "decode";
+                                      return signature->signature_key !=
+                                             "decode";
                                     }),
                      signatures.end());
   }
   for (auto& sig : model->signature_defs) {
     auto& graph = *model->subgraphs.at(sig->subgraph_index);
-    auto mask = std::find_if(sig->inputs.begin(), sig->inputs.end(),
-                             [](const auto& input) { return input->name == "mask"; });
+    auto mask =
+        std::find_if(sig->inputs.begin(), sig->inputs.end(),
+                     [](const auto& input) { return input->name == "mask"; });
     auto old_index = (*mask)->tensor_index;
     auto& old_mask = *graph.tensors.at(old_index);
     auto constant = std::make_unique<tflite::BufferT>();
@@ -770,8 +774,9 @@ std::vector<uint8_t> PrecisionTestModel(bool drafter, bool local_mask) {
       sig->inputs.push_back(std::move(local));
     }
     if (drafter || sig->signature_key == "verify") {
-      auto output = add_tensor(drafter ? "projected_activations" : "activations",
-                               {1, dims.at(1), 1});
+      auto output =
+          add_tensor(drafter ? "projected_activations" : "activations",
+                     {1, dims.at(1), 1});
       auto zeros = std::make_unique<tflite::BufferT>();
       zeros->data.resize(dims.at(1) * sizeof(float));
       graph.tensors.back()->buffer = model->buffers.size();
@@ -782,7 +787,8 @@ std::vector<uint8_t> PrecisionTestModel(bool drafter, bool local_mask) {
   }
   flatbuffers::FlatBufferBuilder builder;
   tflite::FinishModelBuffer(builder, tflite::Model::Pack(builder, model.get()));
-  return {builder.GetBufferPointer(), builder.GetBufferPointer() + builder.GetSize()};
+  return {builder.GetBufferPointer(),
+          builder.GetBufferPointer() + builder.GetSize()};
 }
 
 struct RecordedSampler {
@@ -802,8 +808,9 @@ class GpuPrecisionTest : public ::testing::Test {
   absl::StatusOr<LlmExecutorSettings> Settings(const std::string& preference,
                                                Backend sampler_backend) {
     ABSL_ASSIGN_OR_RETURN(auto assets, ModelAssets::Create("precision_test"));
-    ABSL_ASSIGN_OR_RETURN(auto settings, LlmExecutorSettings::CreateDefault(
-                                             assets, Backend::GPU, sampler_backend));
+    ABSL_ASSIGN_OR_RETURN(
+        auto settings, LlmExecutorSettings::CreateDefault(assets, Backend::GPU,
+                                                          sampler_backend));
     settings.SetCacheDir(":nocache");
     settings.SetMaxNumTokens(32);
     ABSL_RETURN_IF_ERROR(settings.ApplyActivationPreference(preference));
@@ -815,8 +822,8 @@ class GpuPrecisionTest : public ::testing::Test {
       EXPECT_TRUE(tensor_type);
       EXPECT_TRUE(mask);
       if (tensor_type && mask) {
-        RecordedSampler sample{type, tensor_type->ElementType(), std::move(*mask),
-                               std::nullopt};
+        RecordedSampler sample{type, tensor_type->ElementType(),
+                               std::move(*mask), std::nullopt};
         if (auto local = inputs.find("local_mask"); local != inputs.end()) {
           auto copy = local->second.Duplicate();
           EXPECT_TRUE(copy);
@@ -834,11 +841,16 @@ class GpuPrecisionTest : public ::testing::Test {
     samples_.clear();
     bytes_ = PrecisionTestModel(false, false);
     ASSERT_FALSE(bytes_.empty());
-    LITERT_ASSERT_OK_AND_ASSIGN(auto model, CompiledModel::Create(
-        *env_, BufferRef<uint8_t>(bytes_.data(), bytes_.size()), HwAccelerators::kCpu));
+    LITERT_ASSERT_OK_AND_ASSIGN(
+        auto model, CompiledModel::Create(
+                        *env_, BufferRef<uint8_t>(bytes_.data(), bytes_.size()),
+                        HwAccelerators::kCpu));
     ASSERT_OK_AND_ASSIGN(auto settings, Settings(preference, sampler_backend));
-    ASSERT_OK_AND_ASSIGN(executor_, LlmLiteRtCompiledModelExecutorStatic::Create(
-        settings, *env_, std::make_unique<CompiledModel>(std::move(model)), nullptr));
+    ASSERT_OK_AND_ASSIGN(
+        executor_,
+        LlmLiteRtCompiledModelExecutorStatic::Create(
+            settings, *env_, std::make_unique<CompiledModel>(std::move(model)),
+            nullptr));
     ASSERT_OK(executor_->Prefill(MakeTextInputs({1, 2})));
     // The CPU fixture supplies real buffer requirements. Stop after input
     // preparation, before CPU inference writes a native result to half logits.
@@ -868,7 +880,8 @@ class GpuPrecisionTest : public ::testing::Test {
     CheckMask(samples_[0].mask, value);
   }
 
-  static constexpr float kLegacyMask = -0.7f * std::numeric_limits<float>::max();
+  static constexpr float kLegacyMask =
+      -0.7f * std::numeric_limits<float>::max();
   std::optional<Environment> env_;
   std::vector<uint8_t> bytes_;
   std::vector<RecordedSampler> samples_;
@@ -876,12 +889,13 @@ class GpuPrecisionTest : public ::testing::Test {
 };
 
 TEST_F(GpuPrecisionTest, LegacyMixedGpuKeepsNativeLogitsAndMask) {
-  CheckDecode("fp32_fp16", Backend::GPU, ActivationDataType::FLOAT32, kLegacyMask);
+  CheckDecode("fp32_fp16", Backend::GPU, ActivationDataType::FLOAT32,
+              kLegacyMask);
 }
 
 TEST_F(GpuPrecisionTest, Fp32AccumGpuSamplerUsesAllocatedLogitsType) {
   ASSERT_NO_FATAL_FAILURE(CheckDecode("fp16_fp32_accum", Backend::GPU,
-                                       ActivationDataType::FLOAT16, -45824.0f));
+                                      ActivationDataType::FLOAT16, -45824.0f));
   ASSERT_OK_AND_ASSIGN(auto config, executor_->GetRuntimeConfig());
   auto& params = config.sampler_params.emplace();
   params.set_type(proto::SamplerParameters::TOP_P);
@@ -904,7 +918,7 @@ TEST_F(GpuPrecisionTest, Fp32AccumGpuSamplerUsesAllocatedLogitsType) {
 
 TEST_F(GpuPrecisionTest, Fp32AccumCpuSamplerKeepsNativeLogits) {
   ASSERT_NO_FATAL_FAILURE(CheckDecode("fp16_fp32_accum", Backend::CPU,
-                                       ActivationDataType::FLOAT32, -45824.0f));
+                                      ActivationDataType::FLOAT32, -45824.0f));
   CheckDecode("fp16", Backend::GPU, ActivationDataType::FLOAT16, -45824.0f);
 }
 
@@ -915,32 +929,43 @@ TEST_F(GpuPrecisionTest, Fp32AccumSpeculativeLogitsMatchTheirSamplers) {
   ASSERT_FALSE(draft_bytes.empty());
   BufferRef<uint8_t> base_buffer(base_bytes.data(), base_bytes.size());
   LITERT_ASSERT_OK_AND_ASSIGN(auto desc, Model::CreateFromBuffer(base_buffer));
-  LITERT_ASSERT_OK_AND_ASSIGN(auto base,
+  LITERT_ASSERT_OK_AND_ASSIGN(
+      auto base,
       CompiledModel::Create(*env_, base_buffer, HwAccelerators::kCpu));
-  ASSERT_OK_AND_ASSIGN(auto state, LitertState::Create(
-      *env_, base, "prefill_8", nullptr, LitertState::AllocationPolicy::kInplace, 1));
-  auto path = std::filesystem::path(::testing::SrcDir()) / kDummyEmbedderModelPath;
-  LITERT_ASSERT_OK_AND_ASSIGN(auto embedder, Model::CreateFromFile(path.string()));
-  ASSERT_OK_AND_ASSIGN(auto lookup, EmbeddingLookupManager::Create(
-      *env_, &embedder, /*fully_supports_multi_modal=*/false));
+  ASSERT_OK_AND_ASSIGN(
+      auto state,
+      LitertState::Create(*env_, base, "prefill_8", nullptr,
+                          LitertState::AllocationPolicy::kInplace, 1));
+  auto path =
+      std::filesystem::path(::testing::SrcDir()) / kDummyEmbedderModelPath;
+  LITERT_ASSERT_OK_AND_ASSIGN(auto embedder,
+                              Model::CreateFromFile(path.string()));
+  ASSERT_OK_AND_ASSIGN(
+      auto lookup, EmbeddingLookupManager::Create(
+                       *env_, &embedder, /*fully_supports_multi_modal=*/false));
 
   for (std::string preference : {"fp32_fp16", "fp16", "fp16_fp32_accum"}) {
     SCOPED_TRACE(preference);
     samples_.clear();
     ASSERT_OK_AND_ASSIGN(auto settings, Settings(preference, Backend::GPU));
-    LITERT_ASSERT_OK_AND_ASSIGN(auto draft, CompiledModel::Create(
-        *env_, BufferRef<uint8_t>(draft_bytes.data(), draft_bytes.size()),
-        HwAccelerators::kCpu));
+    LITERT_ASSERT_OK_AND_ASSIGN(
+        auto draft,
+        CompiledModel::Create(
+            *env_, BufferRef<uint8_t>(draft_bytes.data(), draft_bytes.size()),
+            HwAccelerators::kCpu));
     ASSERT_OK_AND_ASSIGN(auto drafter, LlmLiteRtMtpDrafter::Create(
-        *env_, std::move(draft), settings, base, desc, *lookup));
+                                           *env_, std::move(draft), settings,
+                                           base, desc, *lookup));
     ASSERT_EQ(samples_.size(), 2);  // The nested verifier, then the drafter.
     // A negative token stops the embedding lookup after drafter mask filling.
     EXPECT_THAT(drafter->Draft(1, -1, std::nullopt, *state, nullptr),
                 StatusIs(absl::StatusCode::kInvalidArgument,
                          ::testing::HasSubstr("Multimodal embeddings")));
-    ASSERT_OK_AND_ASSIGN(auto verifier, LlmLiteRtVerifier::Create(
-        *env_, base, "verify", settings, nullptr, nullptr, nullptr,
-        [](absl::string_view, auto&, auto&) { return absl::OkStatus(); }));
+    ASSERT_OK_AND_ASSIGN(
+        auto verifier,
+        LlmLiteRtVerifier::Create(
+            *env_, base, "verify", settings, nullptr, nullptr, nullptr,
+            [](absl::string_view, auto&, auto&) { return absl::OkStatus(); }));
     ASSERT_OK_AND_ASSIGN(auto buffers, state->GetStateBuffers(base, "verify"));
     ASSERT_OK(verifier->Run(0, {1}, buffers));
     ASSERT_EQ(samples_.size(), 3);
@@ -948,7 +973,8 @@ TEST_F(GpuPrecisionTest, Fp32AccumSpeculativeLogitsMatchTheirSamplers) {
       bool half = preference != "fp32_fp16";
       EXPECT_EQ(sample.sampler_type, half ? ActivationDataType::FLOAT16
                                           : ActivationDataType::FLOAT32);
-      EXPECT_EQ(sample.logits_type, half ? ElementType::Float16 : ElementType::Float32);
+      EXPECT_EQ(sample.logits_type,
+                half ? ElementType::Float16 : ElementType::Float32);
     }
     float value = preference == "fp16_fp32_accum" ? -45824.0f : kLegacyMask;
     for (size_t i : {1, 2}) {
@@ -2640,30 +2666,35 @@ CreateDynamicExecutor(Environment& env, absl::string_view model_path,
 }
 
 TEST(LlmLiteRtCompiledModelExecutorDynamicTest, RejectsFp32AccumOnGpu) {
-  auto path = std::filesystem::path(::testing::SrcDir()) / kTestDynamicModelPath;
+  auto path =
+      std::filesystem::path(::testing::SrcDir()) / kTestDynamicModelPath;
   ASSERT_OK_AND_ASSIGN(auto resources,
                        CreateExecutorModelResourcesLitertLm(path.string()));
   ASSERT_OK_AND_ASSIGN(auto assets, ModelAssets::Create(path.string()));
-  ASSERT_OK_AND_ASSIGN(auto settings,
-                       LlmExecutorSettings::CreateDefault(assets, Backend::GPU));
+  ASSERT_OK_AND_ASSIGN(
+      auto settings, LlmExecutorSettings::CreateDefault(assets, Backend::GPU));
   ASSERT_OK(settings.ApplyActivationPreference("fp16_fp32_accum"));
   LITERT_ASSERT_OK_AND_ASSIGN(auto env, Environment::Create({}));
   auto unsupported = StatusIs(absl::StatusCode::kUnimplemented,
                               ::testing::HasSubstr("fp16_fp32_accum"));
-  EXPECT_THAT(LlmLiteRtCompiledModelExecutorDynamic::Create(settings, env,
-                                                            *resources),
-              unsupported);
-  ASSERT_OK_AND_ASSIGN(auto bytes, resources->GetTFLiteModelBuffer(
-                                       proto::LlmMetadata::TF_LITE_PREFILL_DECODE));
+  EXPECT_THAT(
+      LlmLiteRtCompiledModelExecutorDynamic::Create(settings, env, *resources),
+      unsupported);
+  ASSERT_OK_AND_ASSIGN(auto bytes,
+                       resources->GetTFLiteModelBuffer(
+                           proto::LlmMetadata::TF_LITE_PREFILL_DECODE));
   LITERT_ASSERT_OK_AND_ASSIGN(
       auto compiled,
-      CompiledModel::Create(env,
-                            BufferRef<uint8_t>(reinterpret_cast<const uint8_t*>(
-                                                   bytes.data()), bytes.size()),
-                            HwAccelerators::kCpu));
-  EXPECT_THAT(LlmLiteRtCompiledModelExecutorDynamic::Create(
-                  settings, env, std::make_unique<CompiledModel>(std::move(compiled)),
-                  resources.get()), unsupported);
+      CompiledModel::Create(
+          env,
+          BufferRef<uint8_t>(reinterpret_cast<const uint8_t*>(bytes.data()),
+                             bytes.size()),
+          HwAccelerators::kCpu));
+  EXPECT_THAT(
+      LlmLiteRtCompiledModelExecutorDynamic::Create(
+          settings, env, std::make_unique<CompiledModel>(std::move(compiled)),
+          resources.get()),
+      unsupported);
 }
 
 TEST(LlmLiteRtCompiledModelExecutorDynamicTest,

@@ -2032,7 +2032,8 @@ absl::Status LlmLiteRtCompiledModelExecutorBase::InitializeSampler(
   // the member variable.
   if (!logits_data_type.has_value()) logits_data_type = logits_data_type_;
   if (!logits_data_type.has_value()) {
-    return absl::InvalidArgumentError("Unsupported logits data type for sampler");
+    return absl::InvalidArgumentError(
+        "Unsupported logits data type for sampler");
   }
 
   ABSL_ASSIGN_OR_RETURN(auto vocab_size, GetVocabSize());
@@ -2052,10 +2053,10 @@ absl::Status LlmLiteRtCompiledModelExecutorBase::InitializeSampler(
         decode_input_buffers_);
   } else {
     ABSL_ASSIGN_OR_RETURN(
-        sampler_,
-        CreateExecutorSampler(executor_settings_.GetBackend(), sampler_backend,
-                              output_heads, std::move(sampler_params), env_,
-                              /*sequence_size=*/1, vocab_size, *logits_data_type));
+        sampler_, CreateExecutorSampler(
+                      executor_settings_.GetBackend(), sampler_backend,
+                      output_heads, std::move(sampler_params), env_,
+                      /*sequence_size=*/1, vocab_size, *logits_data_type));
   }
   gpu_sampler_max_top_k_ = sampler_top_k;
 

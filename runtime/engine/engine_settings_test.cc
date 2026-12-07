@@ -842,21 +842,24 @@ TEST(EngineSettingsTest, Fp32AccumPerSectionAndCallerPrecedence) {
   EXPECT_CALL(tokenizer, TextToTokenIds)
       .WillRepeatedly(Return(std::vector<int>{1}));
   for (bool caller_mixed : {false, true}) {
-    ASSERT_OK_AND_ASSIGN(auto settings, EngineSettings::CreateDefault(
-                                            assets, Backend::GPU, Backend::GPU,
-                                            Backend::GPU));
-    settings.GetMutableMainExecutorSettings().SetEnableMixedPrecision(caller_mixed);
+    ASSERT_OK_AND_ASSIGN(auto settings,
+                         EngineSettings::CreateDefault(
+                             assets, Backend::GPU, Backend::GPU, Backend::GPU));
+    settings.GetMutableMainExecutorSettings().SetEnableMixedPrecision(
+        caller_mixed);
     settings.GetMutableVisionExecutorSettings()->SetActivationDataType(
         ActivationDataType::FLOAT32);
-    ASSERT_OK(settings.MaybeUpdateAndValidate(
-        &tokenizer, nullptr, "", {}, {}, {}, "fp16_fp32_accum",
-        "fp16_fp32_accum", "fp32_fp16"));
+    ASSERT_OK(settings.MaybeUpdateAndValidate(&tokenizer, nullptr, "", {}, {},
+                                              {}, "fp16_fp32_accum",
+                                              "fp16_fp32_accum", "fp32_fp16"));
     const auto& text = settings.GetMainExecutorSettings();
     EXPECT_EQ(text.GetActivationDataType(), ActivationDataType::FLOAT32);
     EXPECT_EQ(text.UsesGpuFp16WithFp32Accum(), !caller_mixed);
-    EXPECT_FALSE(settings.GetVisionExecutorSettings()->UsesGpuFp16WithFp32Accum());
+    EXPECT_FALSE(
+        settings.GetVisionExecutorSettings()->UsesGpuFp16WithFp32Accum());
     EXPECT_TRUE(settings.GetAudioExecutorSettings()->IsMixedPrecisionEnabled());
-    EXPECT_FALSE(settings.GetAudioExecutorSettings()->UsesGpuFp16WithFp32Accum());
+    EXPECT_FALSE(
+        settings.GetAudioExecutorSettings()->UsesGpuFp16WithFp32Accum());
   }
 }
 

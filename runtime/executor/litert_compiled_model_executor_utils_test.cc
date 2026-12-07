@@ -2558,7 +2558,8 @@ TEST(LlmLiteRTCompiledModelExecutorUtilsTest,
   ASSERT_OK(settings.ApplyActivationPreference("fp16_fp32_accum"));
   LITERT_ASSERT_OK_AND_ASSIGN(auto options, litert::GpuOptions::Create());
   ASSERT_OK(SetCommonGpuOptions(settings, options));
-  EXPECT_EQ(GetGpuPrecision(options), kLiteRtDelegatePrecisionFp16WithFp32Accum);
+  EXPECT_EQ(GetGpuPrecision(options),
+            kLiteRtDelegatePrecisionFp16WithFp32Accum);
 
   settings.SetEnableMixedPrecision(true);
   ASSERT_OK(SetCommonGpuOptions(settings, options));
@@ -2567,6 +2568,19 @@ TEST(LlmLiteRTCompiledModelExecutorUtilsTest,
   settings.SetActivationDataType(ActivationDataType::FLOAT32);
   ASSERT_OK(SetCommonGpuOptions(settings, options));
   EXPECT_EQ(GetGpuPrecision(options), kLiteRtDelegatePrecisionFp32);
+}
+
+TEST(LlmLiteRTCompiledModelExecutorUtilsTest,
+     ApplyActivationPreferenceIgnoresCase) {
+  DummyExecutorSettings accum;
+  ASSERT_OK(accum.SetBackend(Backend::GPU));
+  ASSERT_OK(accum.ApplyActivationPreference("FP16_FP32_ACCUM"));
+  EXPECT_TRUE(accum.UsesGpuFp16WithFp32Accum());
+
+  DummyExecutorSettings mixed;
+  ASSERT_OK(mixed.ApplyActivationPreference("FP32_FP16"));
+  EXPECT_EQ(mixed.GetActivationDataType(), ActivationDataType::FLOAT32);
+  EXPECT_TRUE(mixed.IsMixedPrecisionEnabled());
 }
 
 // A fake ModelResources whose weight-section lookup and backing file can be
