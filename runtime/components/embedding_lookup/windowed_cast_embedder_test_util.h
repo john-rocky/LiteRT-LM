@@ -42,6 +42,29 @@ std::vector<uint8_t> BuildCastEmbedderModelBufferWithDims(
     const std::vector<int32_t>& dims,
     tflite::TensorType input_type = tflite::TensorType_INT32);
 
+// A batched prefill signature of the model built by
+// BuildBatchedCastEmbedderModelBuffer().
+struct BatchedCastSignature {
+  // Number of tokens the signature embeds at once.
+  int32_t tokens;
+  // Added to every value the signature outputs, so that tests can tell which
+  // signature embedded a token.
+  float offset = 0.0f;
+  // Token window of the signature; 0 means the per-token signature's window.
+  int32_t window_size = 0;
+};
+
+// Returns a TFLite model with the per-token signature `decode_embedder` of
+// BuildWindowedCastEmbedderModelBuffer(window_size) and, for each entry of
+// `batched`, a signature `prefill_embedder_<tokens>` whose int32 input
+// `tokens` has shape [1, tokens + window - 1] and whose float32 output
+// `embeddings` has shape [1, tokens, window]: row i is the token window
+// input[i, ..., i + window - 1] as floats, plus `offset`. With
+// `batched_first`, the batched signatures come before the per-token one.
+std::vector<uint8_t> BuildBatchedCastEmbedderModelBuffer(
+    int32_t window_size, const std::vector<BatchedCastSignature>& batched,
+    bool batched_first = false);
+
 }  // namespace litert::lm
 
 #endif  // THIRD_PARTY_ODML_LITERT_LM_RUNTIME_COMPONENTS_EMBEDDING_LOOKUP_WINDOWED_CAST_EMBEDDER_TEST_UTIL_H_

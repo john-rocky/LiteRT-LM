@@ -33,6 +33,7 @@
 #include "litert/cc/litert_compiled_model.h"  // from @litert
 #include "litert/cc/litert_environment.h"  // from @litert
 #include "litert/cc/litert_model.h"  // from @litert
+#include "litert/cc/litert_model_types.h"  // from @litert
 #include "litert/cc/litert_options.h"  // from @litert
 #include "litert/cc/litert_ranked_tensor_type.h"  // from @litert
 #include "litert/cc/litert_tensor_buffer.h"  // from @litert
@@ -113,6 +114,12 @@ class EmbeddingLookupText : public EmbeddingLookup {
   // bytes_offset is used to indicate what byte to start writing to in the
   // output_tensor. This is used in cases where the output_tensor has already
   // had some embeddings written to it.
+  //
+  // If the embedding model has batched prefill signatures (see
+  // InitializeBatchedSignatures()), the tokens are embedded with as few model
+  // runs as they allow. The result is the same as running the per-token
+  // signature once per token when the batched signatures embed each token as
+  // the per-token signature does.
   absl::Status LookupPrefill(absl::Span<const int> tokens,
                              litert::TensorBuffer* prefill_output,
                              size_t byte_offset) override;
@@ -180,6 +187,29 @@ class EmbeddingLookupText : public EmbeddingLookup {
   absl::Status LookupWindow(absl::Span<const int32_t> window,
                             absl::Span<uint8_t> buffer);
 
+  // Finds the batched prefill signatures of the embedding model: signatures
+  // named `prefill_*` with one int32 input [1, N + token_window_size_ - 1]
+  // (the N tokens, preceded by the token_window_size_ - 1 tokens before the
+  // first of them) and an output [1, N, ...] whose per-token dimensions match
+  // the per-token signature's.
+  absl::Status InitializeBatchedSignatures(
+      const std::vector<SimpleSignature>& signatures);
+
+  // Embeds the leading tokens of `tokens` with the batched prefill
+  // signatures and writes `bytes_per_token` bytes per token to `output`.
+  // Stops before the tokens left are too few for a batched run. Returns how
+  // many tokens were embedded.
+  absl::StatusOr<size_t> LookupPrefillBatched(
+      absl::Span<const int> tokens, absl::Span<const int> preceding_tokens,
+      uint8_t* output, size_t bytes_per_token);
+
+  // Embeds tokens[start, end) one model run per token and writes
+  // `bytes_per_token` bytes per token to `output`.
+  absl::Status LookupPrefillPerToken(absl::Span<const int> tokens,
+                                     size_t start,
+                                     absl::Span<const int> preceding_tokens,
+                                     uint8_t* output, size_t bytes_per_token);
+
   // The environment for the embedding lookup.
   litert::Environment& env_;
   // The model for the embedding lookup. The actual model instance is owned by
@@ -208,8 +238,19 @@ class EmbeddingLookupText : public EmbeddingLookup {
   std::vector<float> default_embedding_vector_;
 
   // The signature key to use for the embedding model. If not provided, the
-  // first signature key will be used.
+  // first signature key that is not a batched prefill signature (`prefill_*`)
+  // will be used.
   std::optional<std::string> signature_key_;
+
+  // A signature that embeds `tokens` tokens in one run.
+  struct BatchedSignature {
+    std::string key;
+    size_t tokens;
+    std::vector<litert::TensorBuffer> input_buffers;
+    std::vector<litert::TensorBuffer> output_buffers;
+  };
+  // The batched prefill signatures, by increasing `tokens`.
+  std::vector<BatchedSignature> batched_signatures_;
 
   // Optional external weights section for embedding lookup models whose
   // constants have been moved into the LiteRT-LM container.

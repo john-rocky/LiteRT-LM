@@ -894,4 +894,234 @@ TEST_F(EmbeddingLookupTextTest, WindowedNegativeTokenPassthrough) {
   EXPECT_THAT(single_out, testing::ElementsAre(-2.0f, 20.0f, -3.0f));
 }
 
+// The windows the per-token signature of a cast embedder sees for `tokens`
+// after `preceding_tokens`, as floats, plus `offset`.
+std::vector<float> ExpectedWindows(absl::Span<const int> preceding_tokens,
+                                   absl::Span<const int> tokens, int window,
+                                   float offset = 0.0f) {
+  std::vector<int> stream(preceding_tokens.begin(), preceding_tokens.end());
+  stream.insert(stream.end(), tokens.begin(), tokens.end());
+  std::vector<float> windows;
+  for (size_t i = 0; i < tokens.size(); ++i) {
+    const int last = preceding_tokens.size() + i;
+    for (int j = 0; j < window; ++j) {
+      const int position = last - (window - 1) + j;
+      windows.push_back((position >= 0 ? stream[position] : -1) + offset);
+    }
+  }
+  return windows;
+}
+
+std::vector<float> ReadFloats(TensorBuffer& buffer, size_t count) {
+  auto lock_and_addr = ::litert::TensorBufferScopedLock::Create(
+      buffer, ::litert::TensorBuffer::LockMode::kRead);
+  const auto* data = reinterpret_cast<const float*>(lock_and_addr->second);
+  return std::vector<float>(data, data + count);
+}
+
+std::vector<int> TokenRange(int count, int first = 100) {
+  std::vector<int> tokens(count);
+  for (int i = 0; i < count; ++i) {
+    tokens[i] = first + i;
+  }
+  return tokens;
+}
+
+TEST_F(EmbeddingLookupTextTest, BatchedPrefillMatchesPerTokenWindows) {
+  constexpr int kWindowSize = 3;
+  std::vector<uint8_t> model_bytes =
+      BuildBatchedCastEmbedderModelBuffer(kWindowSize, {{.tokens = 8}});
+  LITERT_ASSERT_OK_AND_ASSIGN(
+      Model model,
+      Model::CreateFromBuffer(litert::BufferRef<uint8_t>(model_bytes)));
+  ASSERT_OK_AND_ASSIGN(auto embedding,
+                       EmbeddingLookupText::Create(*env_, &model));
+  EXPECT_EQ(embedding->GetTokenWindowSize(), kWindowSize);
+
+  const std::vector<std::vector<int>> preceding_variants = {{}, {5}, {5, 6, 7}};
+  for (int count : {1, 2, 3, 7, 8, 9, 16, 17, 20}) {
+    for (const auto& preceding : preceding_variants) {
+      SCOPED_TRACE(testing::Message()
+                   << count << " tokens after " << preceding.size());
+      std::vector<int> tokens = TokenRange(count);
+      if (count > 2) {
+        tokens[1] = -2;  // Negative tokens stay in the window.
+      }
+      // Two more rows than tokens: they get the default embedding.
+      Dimensions dims({1, count + 2, kWindowSize});
+      LITERT_ASSERT_OK_AND_ASSIGN(TensorBuffer output, GetTensorBuffer(dims));
+      ASSERT_OK(embedding->LookupPrefill(tokens, &output, 0, preceding));
+
+      std::vector<float> expected =
+          ExpectedWindows(preceding, tokens, kWindowSize);
+      for (int row = 0; row < 2; ++row) {
+        expected.insert(expected.end(), {-1.0f, -1.0f, 0.0f});
+      }
+      EXPECT_EQ(ReadFloats(output, (count + 2) * kWindowSize), expected);
+    }
+  }
+
+  // With a byte offset, the tokens fill the rows after it.
+  std::vector<int> tokens = TokenRange(9);
+  Dimensions dims({1, 10, kWindowSize});
+  LITERT_ASSERT_OK_AND_ASSIGN(TensorBuffer output, GetTensorBuffer(dims));
+  ASSERT_OK(
+      embedding->LookupPrefill(tokens, &output,
+                               /*byte_offset=*/kWindowSize * sizeof(float),
+                               /*preceding_tokens=*/{1, 2}));
+  std::vector<float> rows = ReadFloats(output, 10 * kWindowSize);
+  EXPECT_EQ(std::vector<float>(rows.begin() + kWindowSize, rows.end()),
+            ExpectedWindows({1, 2}, tokens, kWindowSize));
+}
+
+TEST_F(EmbeddingLookupTextTest, BatchedPrefillRunsChunksThatFillAQuarter) {
+  constexpr int kWindowSize = 3;
+  constexpr float kBatched = 1000.0f;
+  std::vector<uint8_t> model_bytes = BuildBatchedCastEmbedderModelBuffer(
+      kWindowSize, {{.tokens = 8, .offset = kBatched}});
+  LITERT_ASSERT_OK_AND_ASSIGN(
+      Model model,
+      Model::CreateFromBuffer(litert::BufferRef<uint8_t>(model_bytes)));
+  ASSERT_OK_AND_ASSIGN(auto embedding,
+                       EmbeddingLookupText::Create(*env_, &model));
+
+  auto lookup = [&](const std::vector<int>& tokens) {
+    Dimensions dims({1, static_cast<int>(tokens.size()), kWindowSize});
+    auto output = GetTensorBuffer(dims);
+    EXPECT_TRUE(output.HasValue());
+    EXPECT_OK(embedding->LookupPrefill(tokens, &*output, 0));
+    return ReadFloats(*output, tokens.size() * kWindowSize);
+  };
+
+  // 20 tokens: batched runs of 8, 8 and 4 (a quarter of 8 or more).
+  std::vector<int> tokens = TokenRange(20);
+  EXPECT_EQ(lookup(tokens), ExpectedWindows({}, tokens, kWindowSize, kBatched));
+
+  // 2 tokens fill a quarter of the signature.
+  tokens = TokenRange(2);
+  EXPECT_EQ(lookup(tokens), ExpectedWindows({}, tokens, kWindowSize, kBatched));
+
+  // 1 token does not: it is embedded by the per-token signature.
+  tokens = TokenRange(1);
+  EXPECT_EQ(lookup(tokens), ExpectedWindows({}, tokens, kWindowSize));
+
+  // 9 tokens: one batched run of 8, then the last token per token, with the
+  // window carried over from the batched tokens.
+  tokens = TokenRange(9);
+  std::vector<float> expected = ExpectedWindows(
+      {}, absl::MakeConstSpan(tokens).subspan(0, 8), kWindowSize, kBatched);
+  std::vector<float> last = ExpectedWindows(
+      absl::MakeConstSpan(tokens).subspan(0, 8),
+      absl::MakeConstSpan(tokens).subspan(8), kWindowSize);
+  expected.insert(expected.end(), last.begin(), last.end());
+  EXPECT_EQ(lookup(tokens), expected);
+  EXPECT_THAT(last, testing::ElementsAre(106.0f, 107.0f, 108.0f));
+}
+
+TEST_F(EmbeddingLookupTextTest,
+       BatchedPrefillPicksTheSmallestSignatureThatFits) {
+  constexpr float kBy4 = 100.0f;
+  constexpr float kBy16 = 200.0f;
+  std::vector<uint8_t> model_bytes = BuildBatchedCastEmbedderModelBuffer(
+      /*window_size=*/1,
+      {{.tokens = 16, .offset = kBy16}, {.tokens = 4, .offset = kBy4}});
+  LITERT_ASSERT_OK_AND_ASSIGN(
+      Model model,
+      Model::CreateFromBuffer(litert::BufferRef<uint8_t>(model_bytes)));
+  ASSERT_OK_AND_ASSIGN(auto embedding,
+                       EmbeddingLookupText::Create(*env_, &model));
+  EXPECT_EQ(embedding->GetTokenWindowSize(), 1);
+
+  auto lookup = [&](int count) {
+    std::vector<int> tokens = TokenRange(count, /*first=*/1);
+    Dimensions dims({1, count, 1});
+    auto output = GetTensorBuffer(dims);
+    EXPECT_TRUE(output.HasValue());
+    EXPECT_OK(embedding->LookupPrefill(tokens, &*output, 0));
+    return ReadFloats(*output, count);
+  };
+  auto expected = [](std::vector<std::pair<int, float>> runs) {
+    std::vector<float> values;
+    for (const auto& [count, offset] : runs) {
+      for (int i = 0; i < count; ++i) {
+        values.push_back(values.size() + 1 + offset);
+      }
+    }
+    return values;
+  };
+
+  EXPECT_EQ(lookup(3), expected({{3, kBy4}}));
+  EXPECT_EQ(lookup(10), expected({{10, kBy16}}));
+  EXPECT_EQ(lookup(20), expected({{16, kBy16}, {4, kBy4}}));
+  EXPECT_EQ(lookup(21), expected({{16, kBy16}, {5, kBy16}}));
+}
+
+TEST_F(EmbeddingLookupTextTest,
+       BatchedPrefillGivesNegativeTokensTheDefaultEmbedding) {
+  constexpr float kBatched = 1000.0f;
+  std::vector<uint8_t> model_bytes = BuildBatchedCastEmbedderModelBuffer(
+      /*window_size=*/1, {{.tokens = 8, .offset = kBatched}});
+  LITERT_ASSERT_OK_AND_ASSIGN(
+      Model model,
+      Model::CreateFromBuffer(litert::BufferRef<uint8_t>(model_bytes)));
+  ASSERT_OK_AND_ASSIGN(auto embedding,
+                       EmbeddingLookupText::Create(*env_, &model));
+  // The default embedding is the per-token signature's embedding of token 0.
+  EXPECT_THAT(embedding->GetDefaultEmbeddingVector(),
+              testing::ElementsAre(0.0f));
+
+  std::vector<int> tokens = {3, -2, 4, 5, 6, -1, 7, 8};
+  Dimensions dims({1, 8, 1});
+  LITERT_ASSERT_OK_AND_ASSIGN(TensorBuffer output, GetTensorBuffer(dims));
+  ASSERT_OK(embedding->LookupPrefill(tokens, &output, 0));
+  EXPECT_THAT(ReadFloats(output, 8),
+              testing::ElementsAre(1003.0f, 0.0f, 1004.0f, 1005.0f, 1006.0f,
+                                   0.0f, 1007.0f, 1008.0f));
+}
+
+TEST_F(EmbeddingLookupTextTest, BatchedSignatureIsNeverThePerTokenSignature) {
+  constexpr int kWindowSize = 3;
+  constexpr float kBatched = 1000.0f;
+  std::vector<uint8_t> model_bytes = BuildBatchedCastEmbedderModelBuffer(
+      kWindowSize, {{.tokens = 8, .offset = kBatched}},
+      /*batched_first=*/true);
+  LITERT_ASSERT_OK_AND_ASSIGN(
+      Model model,
+      Model::CreateFromBuffer(litert::BufferRef<uint8_t>(model_bytes)));
+  ASSERT_OK_AND_ASSIGN(auto embedding,
+                       EmbeddingLookupText::Create(*env_, &model));
+  EXPECT_EQ(embedding->GetTokenWindowSize(), kWindowSize);
+  EXPECT_THAT(embedding->GetDefaultEmbeddingVector(),
+              testing::ElementsAre(-1.0f, -1.0f, 0.0f));
+
+  std::vector<float> decode(kWindowSize);
+  ASSERT_OK(embedding->LookupDecode(70, decode));
+  EXPECT_THAT(decode, testing::ElementsAre(-1.0f, -1.0f, 70.0f));
+
+  std::vector<int> tokens = TokenRange(8);
+  Dimensions dims({1, 8, kWindowSize});
+  LITERT_ASSERT_OK_AND_ASSIGN(TensorBuffer output, GetTensorBuffer(dims));
+  ASSERT_OK(embedding->LookupPrefill(tokens, &output, 0));
+  EXPECT_EQ(ReadFloats(output, 8 * kWindowSize),
+            ExpectedWindows({}, tokens, kWindowSize, kBatched));
+}
+
+TEST_F(EmbeddingLookupTextTest, BatchedSignatureWithAnotherWindowIsNotUsed) {
+  constexpr int kWindowSize = 3;
+  std::vector<uint8_t> model_bytes = BuildBatchedCastEmbedderModelBuffer(
+      kWindowSize, {{.tokens = 8, .offset = 1000.0f, .window_size = 2}});
+  LITERT_ASSERT_OK_AND_ASSIGN(
+      Model model,
+      Model::CreateFromBuffer(litert::BufferRef<uint8_t>(model_bytes)));
+  ASSERT_OK_AND_ASSIGN(auto embedding,
+                       EmbeddingLookupText::Create(*env_, &model));
+
+  std::vector<int> tokens = TokenRange(8);
+  Dimensions dims({1, 8, kWindowSize});
+  LITERT_ASSERT_OK_AND_ASSIGN(TensorBuffer output, GetTensorBuffer(dims));
+  ASSERT_OK(embedding->LookupPrefill(tokens, &output, 0));
+  EXPECT_EQ(ReadFloats(output, 8 * kWindowSize),
+            ExpectedWindows({}, tokens, kWindowSize));
+}
+
 }  // namespace litert::lm

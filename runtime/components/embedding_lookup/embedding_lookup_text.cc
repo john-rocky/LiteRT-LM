@@ -32,6 +32,7 @@
 #include "absl/status/status.h"  // from @com_google_absl
 #include "absl/status/status_macros.h"  // from @com_google_absl
 #include "absl/status/statusor.h"  // from @com_google_absl
+#include "absl/strings/match.h"  // from @com_google_absl
 #include "absl/strings/str_cat.h"  // from @com_google_absl
 #include "absl/strings/string_view.h"  // from @com_google_absl
 #include "absl/types/span.h"  // from @com_google_absl
@@ -77,6 +78,26 @@ void FillPrecedingWindowPrefix(absl::Span<const int> preceding_tokens,
         static_cast<int32_t>(preceding_tokens[src_offset + i]);
   }
 }
+
+// Populates `history` with the tokens just before `tokens[pos]` in
+// `preceding_tokens` followed by `tokens`, left-padding with
+// `kWindowPadTokenId` where that sequence is shorter than `history`.
+void FillWindowHistory(absl::Span<const int> preceding_tokens,
+                       absl::Span<const int> tokens, size_t pos,
+                       absl::Span<int32_t> history) {
+  const size_t from_tokens = std::min(pos, history.size());
+  FillPrecedingWindowPrefix(
+      preceding_tokens, history.subspan(0, history.size() - from_tokens));
+  for (size_t i = 0; i < from_tokens; ++i) {
+    history[history.size() - from_tokens + i] =
+        static_cast<int32_t>(tokens[pos - from_tokens + i]);
+  }
+}
+
+// A prompt chunk is embedded with a batched prefill signature when it fills at
+// least 1 / kMinBatchedFillDivisor of the signature's tokens; a shorter chunk
+// is embedded one token per run.
+constexpr size_t kMinBatchedFillDivisor = 4;
 
 }  // namespace
 
@@ -314,28 +335,17 @@ absl::Status EmbeddingLookupText::LookupPrefill(
       reinterpret_cast<uint8_t*>(prefill_output_lock_and_addr.second);
 
   prefill_output_ptr += byte_offset;
-  if (token_window_size_ > 1) {
-    // Windowed (n-gram) embedder: slide a local window over `preceding_tokens`
-    // followed by `tokens` without mutating any instance state.
-    std::vector<int32_t> window(token_window_size_, kWindowPadTokenId);
-    FillPrecedingWindowPrefix(
-        preceding_tokens,
-        absl::MakeSpan(window.data(), token_window_size_ - 1));
-    for (int token : tokens) {
-      window.back() = static_cast<int32_t>(token);
-      absl::Span<uint8_t> output_buffer(prefill_output_ptr, bytes_per_token);
-      ABSL_RETURN_IF_ERROR(LookupWindow(window, output_buffer));
-      std::move(window.begin() + 1, window.end(), window.begin());
-      prefill_output_ptr += bytes_per_token;
-    }
-  } else {
-    for (int token : tokens) {
-      absl::Span<uint8_t> output_buffer(
-          reinterpret_cast<uint8_t*>(prefill_output_ptr), bytes_per_token);
-      ABSL_RETURN_IF_ERROR(LookupInternal(token, output_buffer));
-      prefill_output_ptr += bytes_per_token;
-    }
+  size_t batched_tokens = 0;
+  if (!batched_signatures_.empty()) {
+    ABSL_ASSIGN_OR_RETURN(
+        batched_tokens, LookupPrefillBatched(tokens, preceding_tokens,
+                                             prefill_output_ptr,
+                                             bytes_per_token));
   }
+  ABSL_RETURN_IF_ERROR(LookupPrefillPerToken(
+      tokens, batched_tokens, preceding_tokens,
+      prefill_output_ptr + batched_tokens * bytes_per_token, bytes_per_token));
+  prefill_output_ptr += tokens.size() * bytes_per_token;
 
   // If there are fewer tokens than the output tensor can hold, we need to treat
   // the remaining tokens as if they were 0.
@@ -347,6 +357,147 @@ absl::Status EmbeddingLookupText::LookupPrefill(
     prefill_output_ptr += bytes_per_token;
   }
 
+  return absl::OkStatus();
+}
+
+absl::Status EmbeddingLookupText::LookupPrefillPerToken(
+    absl::Span<const int> tokens, size_t start,
+    absl::Span<const int> preceding_tokens, uint8_t* output,
+    size_t bytes_per_token) {
+  if (token_window_size_ > 1) {
+    // Windowed (n-gram) embedder: slide a local window over `preceding_tokens`
+    // followed by `tokens` without mutating any instance state.
+    std::vector<int32_t> window(token_window_size_, kWindowPadTokenId);
+    FillWindowHistory(preceding_tokens, tokens, start,
+                      absl::MakeSpan(window.data(), token_window_size_ - 1));
+    for (size_t i = start; i < tokens.size(); ++i) {
+      window.back() = static_cast<int32_t>(tokens[i]);
+      absl::Span<uint8_t> output_buffer(output, bytes_per_token);
+      ABSL_RETURN_IF_ERROR(LookupWindow(window, output_buffer));
+      std::move(window.begin() + 1, window.end(), window.begin());
+      output += bytes_per_token;
+    }
+  } else {
+    for (size_t i = start; i < tokens.size(); ++i) {
+      absl::Span<uint8_t> output_buffer(output, bytes_per_token);
+      ABSL_RETURN_IF_ERROR(LookupInternal(tokens[i], output_buffer));
+      output += bytes_per_token;
+    }
+  }
+  return absl::OkStatus();
+}
+
+absl::StatusOr<size_t> EmbeddingLookupText::LookupPrefillBatched(
+    absl::Span<const int> tokens, absl::Span<const int> preceding_tokens,
+    uint8_t* output, size_t bytes_per_token) {
+  const size_t history = token_window_size_ - 1;
+  size_t done = 0;
+  while (done < tokens.size()) {
+    // The smallest signature that takes all the tokens left, or else the
+    // largest one.
+    const size_t left = tokens.size() - done;
+    BatchedSignature* signature = &batched_signatures_.back();
+    for (BatchedSignature& candidate : batched_signatures_) {
+      if (candidate.tokens >= left) {
+        signature = &candidate;
+        break;
+      }
+    }
+    const size_t count = std::min(signature->tokens, left);
+    if (count * kMinBatchedFillDivisor < signature->tokens) {
+      break;
+    }
+
+    // The input: the `history` tokens before tokens[done], then the tokens,
+    // then token 0 in the positions the tokens do not fill.
+    std::vector<int32_t> input(history + signature->tokens, 0);
+    FillWindowHistory(preceding_tokens, tokens, done,
+                      absl::MakeSpan(input.data(), history));
+    for (size_t i = 0; i < count; ++i) {
+      const int token = tokens[done + i];
+      // A single-token embedder never runs on a negative token, see
+      // LookupInternal().
+      input[history + i] = token_window_size_ == 1 && token < 0
+                               ? 0
+                               : static_cast<int32_t>(token);
+    }
+    LITERT_RETURN_IF_ERROR(
+        signature->input_buffers[0].Write(absl::MakeConstSpan(input)));
+    LITERT_RETURN_IF_ERROR(compiled_model_->Run(signature->key,
+                                                signature->input_buffers,
+                                                signature->output_buffers));
+    {
+      LITERT_ASSIGN_OR_RETURN(
+          auto output_lock_and_addr,
+          ::litert::TensorBufferScopedLock::Create(
+              signature->output_buffers[0], TensorBuffer::LockMode::kRead));
+      memcpy(output + done * bytes_per_token, output_lock_and_addr.second,
+             count * bytes_per_token);
+    }
+    if (token_window_size_ == 1) {
+      for (size_t i = 0; i < count; ++i) {
+        if (tokens[done + i] < 0) {
+          memcpy(output + (done + i) * bytes_per_token,
+                 default_embedding_vector_.data(), bytes_per_token);
+        }
+      }
+    }
+    done += count;
+  }
+  return done;
+}
+
+absl::Status EmbeddingLookupText::InitializeBatchedSignatures(
+    const std::vector<SimpleSignature>& signatures) {
+  const auto& per_token_layout = output_buffer_type_.value().Layout();
+  for (const auto& signature : signatures) {
+    const std::string key(signature.Key());
+    if (key == signature_key_.value() || !absl::StartsWith(key, "prefill_")) {
+      continue;
+    }
+    LITERT_ASSIGN_OR_RETURN(auto input_buffers,
+                            compiled_model_->CreateInputBuffers(key));
+    LITERT_ASSIGN_OR_RETURN(auto output_buffers,
+                            compiled_model_->CreateOutputBuffers(key));
+    if (input_buffers.size() != 1 || output_buffers.empty()) {
+      continue;
+    }
+    LITERT_ASSIGN_OR_RETURN(auto input_type, input_buffers[0].TensorType());
+    LITERT_ASSIGN_OR_RETURN(auto output_type, output_buffers[0].TensorType());
+    const auto input_dims = input_type.Layout().Dimensions();
+    const auto output_dims = output_type.Layout().Dimensions();
+    if (input_type.ElementType() != litert::ElementType::Int32 ||
+        output_type.ElementType() != litert::ElementType::Float32 ||
+        input_dims.size() != 2 || input_dims[0] != 1 ||
+        output_dims.size() != per_token_layout.Rank() || output_dims[0] != 1) {
+      continue;
+    }
+    const int64_t tokens =
+        input_dims[1] - static_cast<int64_t>(token_window_size_) + 1;
+    if (tokens < 2 || output_dims[1] != tokens) {
+      continue;
+    }
+    bool same_per_token_dims = true;
+    for (size_t i = 2; i < output_dims.size(); ++i) {
+      same_per_token_dims &=
+          output_dims[i] == per_token_layout.Dimensions()[i];
+    }
+    if (!same_per_token_dims) {
+      continue;
+    }
+    batched_signatures_.push_back({key, static_cast<size_t>(tokens),
+                                   std::move(input_buffers),
+                                   std::move(output_buffers)});
+  }
+  std::sort(batched_signatures_.begin(), batched_signatures_.end(),
+            [](const BatchedSignature& a, const BatchedSignature& b) {
+              return a.tokens < b.tokens;
+            });
+  for (const BatchedSignature& signature : batched_signatures_) {
+    ABSL_VLOG(1) << "EmbeddingLookupText: batched prefill signature "
+                 << signature.key << " embeds " << signature.tokens
+                 << " tokens per run";
+  }
   return absl::OkStatus();
 }
 
@@ -441,16 +592,25 @@ absl::Status EmbeddingLookupText::Initialize() {
                        "' was not found in the model's signatures."));
     }
   } else {
-    if (signatures.size() != 1) {
+    // A batched prefill signature (`prefill_*`) is never the per-token one.
+    std::vector<std::string> per_token_keys;
+    for (const auto& signature : signatures) {
+      if (!absl::StartsWith(signature.Key(), "prefill_")) {
+        per_token_keys.push_back(std::string(signature.Key()));
+      }
+    }
+    signature_key_ = per_token_keys.empty()
+                         ? std::string(signatures.front().Key())
+                         : per_token_keys.front();
+    if (per_token_keys.size() != 1 && signatures.size() != 1) {
       ABSL_LOG(WARNING) << absl::StrCat(
                                "No signature key was provided. The Embedding "
-                               "model is expected to "
-                               "have exactly one signature but got ",
-                               signatures.size())
-                        << ". Using the first signature: "
-                        << signatures.front().Key();
+                               "model is expected to have exactly one "
+                               "signature besides its batched prefill "
+                               "signatures but got ",
+                               per_token_keys.size())
+                        << ". Using the signature: " << *signature_key_;
     }
-    signature_key_ = signatures.front().Key();
   }
 
   ABSL_VLOG(1) << "EmbeddingLookupText::Initialize Creating input buffers";
@@ -526,6 +686,6 @@ absl::Status EmbeddingLookupText::Initialize() {
              reinterpret_cast<uint8_t*>(default_embedding_vector_.data()),
              floats_per_token_output_ * sizeof(float))));
 
-  return absl::OkStatus();
+  return InitializeBatchedSignatures(signatures);
 }
 }  // namespace litert::lm
