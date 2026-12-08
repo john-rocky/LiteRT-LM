@@ -902,6 +902,33 @@ TEST_F(InternalCallbackChannelTest, CustomReasoningChannelName) {
   EXPECT_EQ(final_message["reasoning_content"], "I am thinking");
 }
 
+// A tool call that fails to parse while streaming ends the turn with an error.
+// Removing the thought channel from the complete text leaves an unclosed code
+// fence that parses as plain text, so the complete message must not be
+// recorded, and nothing more reaches the user callback.
+TEST_F(InternalCallbackChannelTest, NoCompleteMessageAfterAnError) {
+  int num_calls = 0;
+  bool complete_called = false;
+  auto callback = CreateInternalCallback(
+      *model_data_processor_, processor_args_, channels_,
+      [&](absl::StatusOr<Message> message) {
+        ++num_calls;
+        status_ = message.status();
+      },
+      /*cancel_callback=*/nullptr,
+      [&](const Message& message) { complete_called = true; });
+
+  callback(Responses(TaskState::kProcessing, {"```tool_code\n"}));
+  callback(Responses(TaskState::kProcessing, {"not a function call"}));
+  callback(Responses(TaskState::kProcessing, {"<|channel>thought\nfoo"}));
+  callback(Responses(TaskState::kProcessing, {"\n```"}));
+  callback(Responses(TaskState::kDone));
+
+  EXPECT_EQ(num_calls, 1);
+  EXPECT_THAT(status_, StatusIs(absl::StatusCode::kInvalidArgument));
+  EXPECT_FALSE(complete_called);
+}
+
 TEST_F(InternalCallbackTest, MaxNumTokensReachedReturnsError) {
   auto user_callback = CreateUserMessageCallback(output_, done_, status_);
   bool cancel_called = false;
