@@ -527,7 +527,10 @@ absl::StatusOr<std::unique_ptr<LlmLiteRtVerifier>> LlmLiteRtVerifier::Create(
   // the CPU sampler there unless a sampler backend is configured explicitly.
   ABSL_ASSIGN_OR_RETURN(const Backend sampler_backend,
                         GetSamplerBackend(executor_settings));
-  const bool use_fp16_precision = executor_settings.UsesGpuFp16Buffers();
+  // Like the static executor, keep the logits in fp32 unless a GPU sampler
+  // reads them: the GPU writes fp32 logits when the sampler runs on the CPU.
+  const bool use_fp16_precision = executor_settings.UsesGpuFp16Buffers() &&
+                                  sampler_backend == Backend::GPU;
 
   LITERT_ASSIGN_OR_RETURN(SimpleSignature signature,
                           base_model.FindSignature(signature_key));

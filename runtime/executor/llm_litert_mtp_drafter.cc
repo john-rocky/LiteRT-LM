@@ -232,7 +232,12 @@ LlmLiteRtMtpDrafter::Create(
     const proto::ExecutorMetadata* executor_metadata,
     LlmLiteRtVerifier::PassRunner verify_pass_runner) {
   const Backend backend = executor_settings.GetBackend();
-  const bool use_fp16_precision = executor_settings.UsesGpuFp16Buffers();
+  // Like the static executor, keep the logits in fp32 unless a GPU sampler
+  // reads them: the GPU writes fp32 logits when the sampler runs on the CPU.
+  ABSL_ASSIGN_OR_RETURN(const Backend sampler_backend,
+                        GetSamplerBackend(executor_settings));
+  const bool use_fp16_precision = executor_settings.UsesGpuFp16Buffers() &&
+                                  sampler_backend == Backend::GPU;
 
   absl::flat_hash_map<absl::string_view, TensorBuffer>
       mtp_drafter_input_buffers;
