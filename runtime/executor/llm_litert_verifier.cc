@@ -615,8 +615,8 @@ absl::StatusOr<std::unique_ptr<LlmLiteRtVerifier>> LlmLiteRtVerifier::Create(
   // On NVIDIA's TensorRT-RTX backend (Backend::NPU) the argmax runs on the
   // device next to the logits; elsewhere this is CreateSampler().
   std::unique_ptr<Sampler> sampler;
-  if (executor_settings.sampler_factory_for_testing) {
-    sampler = executor_settings.sampler_factory_for_testing(
+  if (executor_settings.GetSamplerFactoryForTesting()) {
+    sampler = executor_settings.GetSamplerFactoryForTesting()(
         logits_data_type, logits->second, input_buffers);
   } else {
     ABSL_ASSIGN_OR_RETURN(

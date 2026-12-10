@@ -505,7 +505,12 @@ class LlmExecutorSettings : public ExecutorSettingsBase {
   using SamplerFactoryForTesting = std::function<std::unique_ptr<Sampler>(
       ActivationDataType, const TensorBuffer&,
       const absl::flat_hash_map<absl::string_view, TensorBuffer>&)>;
-  SamplerFactoryForTesting sampler_factory_for_testing;
+  const SamplerFactoryForTesting& GetSamplerFactoryForTesting() const {
+    return sampler_factory_for_testing_;
+  }
+  void SetSamplerFactoryForTesting(SamplerFactoryForTesting factory) {
+    sampler_factory_for_testing_ = std::move(factory);
+  }
 
   Backend GetSamplerBackend() const { return sampler_backend_; }
   void SetSamplerBackend(Backend sampler_backend) {
@@ -597,6 +602,8 @@ class LlmExecutorSettings : public ExecutorSettingsBase {
   // to print the LlmExecutorSettings private member.
   friend std::ostream& operator<<(std::ostream& os,
                                   const LlmExecutorSettings& config);
+
+  SamplerFactoryForTesting sampler_factory_for_testing_;
 };
 std::ostream& operator<<(std::ostream& os, const LlmExecutorSettings& config);
 

@@ -342,8 +342,8 @@ LlmLiteRtMtpDrafter::Create(
   }
 
   std::unique_ptr<Sampler> drafter_sampler;
-  if (executor_settings.sampler_factory_for_testing) {
-    drafter_sampler = executor_settings.sampler_factory_for_testing(
+  if (executor_settings.GetSamplerFactoryForTesting()) {
+    drafter_sampler = executor_settings.GetSamplerFactoryForTesting()(
         drafter_logits_data_type, mtp_drafter_output_buffers.at("logits"),
         mtp_drafter_input_buffers);
   } else {

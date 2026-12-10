@@ -232,6 +232,10 @@ absl::Status ValidateBackendConstraint(
 //
 // If the prefer_activation_type is "fp32_fp16", we set the activation data
 // type to F32 and set the enable_mixed_precision to true.
+//
+// If the prefer_activation_type is "fp16_fp32_accum", we set the activation
+// data type to F32 and, unless mixed precision is enabled, ask the GPU for
+// fp16 with fp32 accumulation.
 absl::Status MaybeOverrideActivationType(
     ExecutorSettingsBase& executor_settings,
     const std::optional<std::string>& prefer_activation_type) {

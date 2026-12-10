@@ -2047,8 +2047,8 @@ absl::Status LlmLiteRtCompiledModelExecutorBase::InitializeSampler(
       llm_context_->runtime_config().sampler_params);
 
   const int sampler_top_k = sampler_params.k();
-  if (executor_settings_.sampler_factory_for_testing) {
-    sampler_ = executor_settings_.sampler_factory_for_testing(
+  if (executor_settings_.GetSamplerFactoryForTesting()) {
+    sampler_ = executor_settings_.GetSamplerFactoryForTesting()(
         *logits_data_type, decode_output_buffers_.at(signatures_.output_logits),
         decode_input_buffers_);
   } else {

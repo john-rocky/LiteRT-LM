@@ -814,7 +814,7 @@ class GpuPrecisionTest : public ::testing::Test {
     settings.SetCacheDir(":nocache");
     settings.SetMaxNumTokens(32);
     ABSL_RETURN_IF_ERROR(settings.ApplyActivationPreference(preference));
-    settings.sampler_factory_for_testing =
+    settings.SetSamplerFactoryForTesting(
         [this](ActivationDataType type, const TensorBuffer& logits,
                const auto& inputs) -> std::unique_ptr<Sampler> {
       auto tensor_type = logits.TensorType();
@@ -832,7 +832,7 @@ class GpuPrecisionTest : public ::testing::Test {
         samples_.push_back(std::move(sample));
       }
       return std::make_unique<FakeInvalidTokenSampler>();
-    };
+    });
     return settings;
   }
 
