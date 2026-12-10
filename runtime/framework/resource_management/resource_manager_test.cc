@@ -853,6 +853,171 @@ TEST(ResourceManagerTest,
   }
 }
 
+// A rewind of the original to step 0 starts a new sequence in the executor, and
+// must leave the clone's own context alone.
+TEST(ResourceManagerTest, RewindToStepZeroKeepsTheClonesContext) {
+  ContextSwitchCounts counts;
+  ASSERT_OK_AND_ASSIGN(
+      auto resource_manager,
+      ResourceManager::Create(
+          /*model_resources=*/nullptr,
+          std::make_unique<ContextSwitchFakeLlmExecutor>(&counts),
+          /*vision_executor_settings=*/nullptr,
+          /*audio_executor_settings=*/nullptr, /*litert_env=*/nullptr));
+  ASSERT_OK_AND_ASSIGN(
+      std::shared_ptr<ContextHandler> original,
+      resource_manager->CreateContextHandler(SessionConfig::CreateDefault()));
+  {
+    ASSERT_OK_AND_ASSIGN(
+        std::unique_ptr<LlmExecutor> executor,
+        resource_manager->AcquireExecutorWithContextHandler(original));
+    ASSERT_OK_AND_ASSIGN(ExecutorInputs inputs, MakeTextInputs({1, 2, 3}));
+    ASSERT_OK(executor->Prefill(inputs, ExecutorPrefillParams()));
+    ASSERT_OK(executor->Decode());
+  }
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<ContextHandler> clone,
+                       resource_manager->CloneContextHandler(original));
+  {
+    ASSERT_OK_AND_ASSIGN(
+        std::unique_ptr<LlmExecutor> executor,
+        resource_manager->AcquireExecutorWithContextHandler(original));
+    ASSERT_OK(executor->SetCurrentStep(0));
+  }
+
+  ASSERT_OK_AND_ASSIGN(
+      std::unique_ptr<LlmExecutor> executor,
+      resource_manager->AcquireExecutorWithContextHandler(clone));
+  EXPECT_THAT(executor->GetCurrentStep(), IsOkAndHolds(4));
+  ASSERT_OK_AND_ASSIGN(const ProcessedTokens* processed_tokens,
+                       executor->GetProcessedTokens());
+  EXPECT_THAT(processed_tokens->GetCopyOfTokens(),
+              ElementsAre(ElementsAre(
+                  1, 2, 3, ContextSwitchFakeLlmExecutor::kDecodedToken)));
+  EXPECT_OK(executor->Decode());
+}
+
+// A clone of a session at step 0 gets its own processed context, so that its
+// prefill does not leave processed tokens in the original's.
+TEST(ResourceManagerTest, CloneAtStepZeroGetsItsOwnContext) {
+  ContextSwitchCounts counts;
+  ASSERT_OK_AND_ASSIGN(
+      auto resource_manager,
+      ResourceManager::Create(
+          /*model_resources=*/nullptr,
+          std::make_unique<ContextSwitchFakeLlmExecutor>(&counts),
+          /*vision_executor_settings=*/nullptr,
+          /*audio_executor_settings=*/nullptr, /*litert_env=*/nullptr));
+  ASSERT_OK_AND_ASSIGN(
+      std::shared_ptr<ContextHandler> original,
+      resource_manager->CreateContextHandler(SessionConfig::CreateDefault()));
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<ContextHandler> clone,
+                       resource_manager->CloneContextHandler(original));
+  {
+    ASSERT_OK_AND_ASSIGN(
+        std::unique_ptr<LlmExecutor> executor,
+        resource_manager->AcquireExecutorWithContextHandler(clone));
+    ASSERT_OK_AND_ASSIGN(ExecutorInputs inputs, MakeTextInputs({1, 2, 3}));
+    ASSERT_OK(executor->Prefill(inputs, ExecutorPrefillParams()));
+  }
+
+  ASSERT_OK_AND_ASSIGN(
+      std::unique_ptr<LlmExecutor> executor,
+      resource_manager->AcquireExecutorWithContextHandler(original));
+  EXPECT_THAT(executor->GetCurrentStep(), IsOkAndHolds(0));
+  ASSERT_OK_AND_ASSIGN(const ProcessedTokens* processed_tokens,
+                       executor->GetProcessedTokens());
+  EXPECT_EQ(processed_tokens->TokenCount(), 0);
+}
+
+// A clone of a session at step 0 gets its own processed context, with the
+// original's LoRA id.
+TEST(ResourceManagerTest, CloneAtStepZeroKeepsTheLoraId) {
+  ContextSwitchCounts counts;
+  auto llm_executor = std::make_unique<ContextSwitchFakeLlmExecutor>(&counts);
+  ContextSwitchFakeLlmExecutor* fake_executor = llm_executor.get();
+  ASSERT_OK_AND_ASSIGN(
+      auto resource_manager,
+      ResourceManager::Create(
+          /*model_resources=*/nullptr, std::move(llm_executor),
+          /*vision_executor_settings=*/nullptr,
+          /*audio_executor_settings=*/nullptr, /*litert_env=*/nullptr));
+  // As `CreateContextHandler()` does for a session with a LoRA.
+  ASSERT_OK_AND_ASSIGN(
+      std::unique_ptr<LlmContext> llm_context,
+      fake_executor->CreateNewContext(/*lora_id=*/1, RuntimeConfig()));
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<ContextHandler> original,
+                       ContextHandler::Create(std::move(llm_context)));
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<ContextHandler> clone,
+                       resource_manager->CloneContextHandler(original));
+
+  ASSERT_OK_AND_ASSIGN(
+      std::unique_ptr<LlmExecutor> executor,
+      resource_manager->AcquireExecutorWithContextHandler(clone));
+  EXPECT_EQ(fake_executor->loaded_lora_id(), std::optional<uint32_t>(1));
+}
+
+// The same for a clone made after a rewind to step 0, while the original's
+// processed context is loaded in the executor.
+TEST(ResourceManagerTest, CloneAfterRewindToStepZeroKeepsTheLoraId) {
+  ContextSwitchCounts counts;
+  auto llm_executor = std::make_unique<ContextSwitchFakeLlmExecutor>(&counts);
+  ContextSwitchFakeLlmExecutor* fake_executor = llm_executor.get();
+  ASSERT_OK_AND_ASSIGN(
+      auto resource_manager,
+      ResourceManager::Create(
+          /*model_resources=*/nullptr, std::move(llm_executor),
+          /*vision_executor_settings=*/nullptr,
+          /*audio_executor_settings=*/nullptr, /*litert_env=*/nullptr));
+  ASSERT_OK_AND_ASSIGN(
+      std::unique_ptr<LlmContext> llm_context,
+      fake_executor->CreateNewContext(/*lora_id=*/1, RuntimeConfig()));
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<ContextHandler> original,
+                       ContextHandler::Create(std::move(llm_context)));
+  {
+    ASSERT_OK_AND_ASSIGN(
+        std::unique_ptr<LlmExecutor> executor,
+        resource_manager->AcquireExecutorWithContextHandler(original));
+    ASSERT_OK_AND_ASSIGN(ExecutorInputs inputs, MakeTextInputs({1, 2, 3}));
+    ASSERT_OK(executor->Prefill(inputs, ExecutorPrefillParams()));
+    ASSERT_OK(executor->SetCurrentStep(0));
+  }
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<ContextHandler> clone,
+                       resource_manager->CloneContextHandler(original));
+
+  ASSERT_OK_AND_ASSIGN(
+      std::unique_ptr<LlmExecutor> executor,
+      resource_manager->AcquireExecutorWithContextHandler(clone));
+  EXPECT_EQ(fake_executor->loaded_lora_id(), std::optional<uint32_t>(1));
+}
+
+// The same for a clone of such a clone, which gets the LoRA id from the first
+// clone's handler.
+TEST(ResourceManagerTest, CloneOfCloneAtStepZeroKeepsTheLoraId) {
+  ContextSwitchCounts counts;
+  auto llm_executor = std::make_unique<ContextSwitchFakeLlmExecutor>(&counts);
+  ContextSwitchFakeLlmExecutor* fake_executor = llm_executor.get();
+  ASSERT_OK_AND_ASSIGN(
+      auto resource_manager,
+      ResourceManager::Create(
+          /*model_resources=*/nullptr, std::move(llm_executor),
+          /*vision_executor_settings=*/nullptr,
+          /*audio_executor_settings=*/nullptr, /*litert_env=*/nullptr));
+  ASSERT_OK_AND_ASSIGN(
+      std::unique_ptr<LlmContext> llm_context,
+      fake_executor->CreateNewContext(/*lora_id=*/1, RuntimeConfig()));
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<ContextHandler> original,
+                       ContextHandler::Create(std::move(llm_context)));
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<ContextHandler> clone,
+                       resource_manager->CloneContextHandler(original));
+  ASSERT_OK_AND_ASSIGN(std::shared_ptr<ContextHandler> clone_of_clone,
+                       resource_manager->CloneContextHandler(clone));
+
+  ASSERT_OK_AND_ASSIGN(
+      std::unique_ptr<LlmExecutor> executor,
+      resource_manager->AcquireExecutorWithContextHandler(clone_of_clone));
+  EXPECT_EQ(fake_executor->loaded_lora_id(), std::optional<uint32_t>(1));
+}
+
 TEST(ResourceManagerTest, CloneContextHandlerLoadsAndClonesUnloadedHandler) {
   ContextSwitchCounts counts;
   ASSERT_OK_AND_ASSIGN(
