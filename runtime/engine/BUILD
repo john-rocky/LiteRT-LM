@@ -412,6 +412,47 @@ cc_binary(
     }),
 )
 
+# Measures the time of `Session::Clone()` and the process memory after each
+# clone. See the comment at the top of clone_benchmark_main.cc.
+cc_binary(
+    name = "clone_benchmark_main",
+    srcs = ["clone_benchmark_main.cc"],
+    additional_linker_inputs = select({
+        "@platforms//os:windows": [
+            "@litert//litert/c:windows_exported_symbols.def",
+        ],
+        "@platforms//os:linux": [":litert_lm_main.exported_symbols"],
+        "//conditions:default": [],
+    }),
+    linkopts = select({
+        "@litert//litert:litert_runtime_link_mode_dynamic": [],
+        # Export LiteRt* symbols for LiteRt accelerator shlibs.
+        "@platforms//os:ios": ["-Wl,-exported_symbol,_LiteRt*"],
+        "@platforms//os:macos": ["-Wl,-exported_symbol,_LiteRt*"],
+        "@platforms//os:windows": [
+            "/DEF:$(location @litert//litert/c:windows_exported_symbols.def)",
+        ],
+        "@platforms//os:linux": ["-Wl,--dynamic-list=$(location :litert_lm_main.exported_symbols)"],
+        "//conditions:default": ["-Wl,--export-dynamic-symbol=LiteRt*"],
+    }) + select({
+        "@platforms//os:android": ["-lEGL", "-lGLESv3"],
+        "//conditions:default": [],
+    }),
+    deps = [
+        ":engine_interface",
+        ":engine_settings",
+        ":io_types",
+        ":litert_lm_lib",
+        "@com_google_absl//absl/flags:flag",
+        "@com_google_absl//absl/flags:parse",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:status_macros",
+        "@com_google_absl//absl/status:statusor",
+        "@com_google_absl//absl/strings",
+        "@com_google_absl//absl/time",
+    ],
+)
+
 cc_library(
     name = "embedding_litert_lm_lib",
     srcs = ["embedding_litert_lm_lib.cc"],
