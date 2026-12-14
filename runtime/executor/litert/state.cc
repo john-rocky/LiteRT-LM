@@ -352,9 +352,18 @@ LitertState::CopyLocalOrRecurrentState() const {
     if (!IsLocalOrRecurrentStateBuffer(state_buffer.type)) {
       continue;
     }
+    // Keep the snapshot on the device when the buffer's backend has a
+    // registered device copy (e.g. Metal, WebGPU): a host snapshot locks and
+    // converts every buffer on each save. Other buffers are snapshotted to
+    // host memory as before.
+    LITERT_ASSIGN_OR_RETURN(TensorBufferType buffer_type,
+                            state_buffer.buffer.BufferType());
+    const bool on_device = !ShouldSnapshotToHostMemory(buffer_type) &&
+                           HasDeviceTensorBufferCopyFn(state_buffer.buffer);
     ABSL_ASSIGN_OR_RETURN(
         TensorBuffer buf_copy,
-        CopyTensorBufferToHostMemory(env_, state_buffer.buffer));
+        on_device ? CopyTensorBuffer(env_, state_buffer.buffer)
+                  : CopyTensorBufferToHostMemory(env_, state_buffer.buffer));
     local_or_recurrent_state_buffers.insert_or_assign(
         name, StateBuffer{
                   .buffer = std::move(buf_copy),

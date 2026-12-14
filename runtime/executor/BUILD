@@ -416,6 +416,7 @@ cc_library(
         ],
         ":macos_metal": [
             "@litert//litert/runtime/accelerators/gpu:ml_drift_metal_accelerator",
+            "//runtime/util:metal_tensor_buffer_copy",
         ],
         "@platforms//os:ios": [
             "@litert//litert/runtime/accelerators/gpu:ml_drift_metal_accelerator",

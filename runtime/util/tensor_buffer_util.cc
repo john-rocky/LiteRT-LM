@@ -353,6 +353,14 @@ DeviceTensorBufferCopyFn RegisterDeviceTensorBufferCopyFn(
       copy_fn, std::memory_order_acq_rel);
 }
 
+bool HasDeviceTensorBufferCopyFn(const ::litert::TensorBuffer& tensor_buffer) {
+  const std::optional<DeviceTensorBufferCopyBackend> backend =
+      GetDeviceTensorBufferCopyBackend(tensor_buffer, tensor_buffer);
+  return backend.has_value() &&
+         DeviceTensorBufferCopyFnSlot(*backend).load(
+             std::memory_order_acquire) != nullptr;
+}
+
 absl::StatusOr<int> NumSignificantDims(
     const ::litert::TensorBuffer& tensor_buffer) {
   LITERT_ASSIGN_OR_RETURN(const auto& dims, TensorBufferDims(tensor_buffer));

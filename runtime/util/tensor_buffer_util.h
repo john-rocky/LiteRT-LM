@@ -129,6 +129,11 @@ enum class DeviceTensorBufferCopyBackend {
 DeviceTensorBufferCopyFn RegisterDeviceTensorBufferCopyFn(
     DeviceTensorBufferCopyBackend backend, DeviceTensorBufferCopyFn copy_fn);
 
+// Returns whether a `DeviceTensorBufferCopyFn` is registered for the GPU memory
+// backend of `tensor_buffer`, i.e. whether `CopyTensorBuffer` can copy it on the
+// device instead of through locked host memory.
+bool HasDeviceTensorBufferCopyFn(const litert::TensorBuffer& tensor_buffer);
+
 // Struct to hold a TensorBuffer and a boolean indicating if the buffer is
 // wrapped around existing memory or if it owns the memory.
 struct MaybeWrappedTensorBuffer {
