@@ -2032,6 +2032,20 @@ class EngineTest(LiteRtLmTestBase):
     ):
       self.assertIsNotNone(conversation)
 
+  @parameterized.parameters(True, False, None)
+  def test_create_conversation_return_error_on_parse_failure(self, value):
+    lib = litert_lm._ffi._get_lib()
+    name = "litert_lm_conversation_config_set_return_error_on_parse_failure"
+    with (
+        self._create_engine() as engine,
+        mock.patch.object(lib, name, wraps=getattr(lib, name)) as setter,
+        engine.create_conversation(return_error_on_parse_failure=value),
+    ):
+      if value is None:
+        setter.assert_not_called()
+      else:
+        setter.assert_called_once_with(mock.ANY, value)
+
   def _mock_speculative_decoding_set_mode(self):
     lib = litert_lm._ffi._get_lib()
     return mock.patch.object(

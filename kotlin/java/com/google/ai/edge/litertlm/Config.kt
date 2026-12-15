@@ -273,6 +273,9 @@ constructor(
  * @property speculativeDecodingConfig The speculative decoding configuration for this conversation,
  *   which overrides [EngineConfig.speculativeDecodingConfig]. Fields left `null` inherit the
  *   engine's values. Its mode takes precedence over the deprecated [enableSpeculativeDecoding].
+ * @property returnErrorOnParseFailure If true (the default), fail the message when a tool call
+ *   fails to parse. If false, return the unparsed block as text with an `error` field. If null,
+ *   use the native default.
  */
 data class ConversationConfig
 @JvmOverloads
@@ -293,6 +296,7 @@ constructor(
   val enableSpeculativeDecoding: Boolean? = null,
   val chatTemplate: String? = null,
   val speculativeDecodingConfig: SpeculativeDecodingConfig? = null,
+  val returnErrorOnParseFailure: Boolean? = null,
 ) {
   init {
     require(maxOutputToken == null || maxOutputToken > 0) {

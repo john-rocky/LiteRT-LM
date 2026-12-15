@@ -343,6 +343,7 @@ internal object LiteRtLmJni {
    * @param enableConversationConstrainedDecoding Whether to enable conversation constrained
    *   decoding.
    * @param filterChannelContentFromKvCache Whether to filter channel content from the KV cache.
+   * @param returnErrorOnParseFailure Whether to fail the message if a tool call fails to parse.
    * @param prefillPrefaceOnInit Whether to prefill the preface when initializing the conversation.
    * @param repetitionPenaltyConfig Configuration for repetition penalty.
    * @param maxOutputToken The maximum number of output tokens. For thinking models, both thinking
@@ -366,6 +367,7 @@ internal object LiteRtLmJni {
     extraContextJsonString: String,
     enableConversationConstrainedDecoding: Boolean,
     filterChannelContentFromKvCache: Boolean?,
+    returnErrorOnParseFailure: Boolean?,
     overwritePromptTemplate: String?,
     loraPath: String?,
     audioLoraPath: String?,

@@ -388,6 +388,7 @@ class Engine(interfaces.AbstractEngine):
       automatic_tool_calling: bool = True,
       extra_context: collections.abc.Mapping[str, Any] | None = None,
       filter_channel_content_from_kv_cache: bool | None = None,
+      return_error_on_parse_failure: bool | None = None,
       thinking_config: interfaces.ThinkingConfig | None = None,
       sampler_config: interfaces.SamplerConfig | None = None,
       system_message: str | None = None,
@@ -515,6 +516,14 @@ class Engine(interfaces.AbstractEngine):
             "litert_lm_conversation_config_set_filter_channel_content_from_kv_cache",
             conv_config,
             filter_channel_content_from_kv_cache,
+        )
+
+      if return_error_on_parse_failure is not None:
+        call_checked(
+            self._lib,
+            "litert_lm_conversation_config_set_return_error_on_parse_failure",
+            conv_config,
+            return_error_on_parse_failure,
         )
 
       if thinking_config is not None:

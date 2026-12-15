@@ -165,6 +165,7 @@ fun benchmark(
         "{}", // extraContextJsonString
         ExperimentalFlags.enableConversationConstrainedDecoding,
         ExperimentalFlags.filterChannelContentFromKvCache,
+        null, // returnErrorOnParseFailure
         ExperimentalFlags.overwritePromptTemplate,
         loraConfig?.loraPath,
         loraConfig?.audioLoraPath,

@@ -533,6 +533,7 @@ class AbstractEngine(abc.ABC):
       automatic_tool_calling: bool = True,
       extra_context: collections.abc.Mapping[str, Any] | None = None,
       filter_channel_content_from_kv_cache: bool | None = None,
+      return_error_on_parse_failure: bool | None = None,
       thinking_config: ThinkingConfig | None = None,
       sampler_config: SamplerConfig | None = None,
       constrained_decoding_config: ConstrainedDecodingConfig | None = None,
@@ -556,6 +557,9 @@ class AbstractEngine(abc.ABC):
           from the KV cache. This is useful when the model responds with
           "channel" content, e.g. thinking/reasoning tokens, that should not be
           persisted in the KV cache.
+        return_error_on_parse_failure: If True (the default), fail the message
+          when a tool call fails to parse. If False, return the unparsed block
+          as text with an `error` field. None uses the native default.
         thinking_config: Configuration for thinking/reasoning generation.
         sampler_config: Configuration for the sampling process. If None, then
           uses the engine's default values.

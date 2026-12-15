@@ -391,6 +391,14 @@ litert_lm_conversation_config_set_filter_channel_content_from_kv_cache(
   return kLiteRtLmStatusOk;
 }
 
+LiteRtLmStatusCode
+litert_lm_conversation_config_set_return_error_on_parse_failure(
+    LiteRtLmConversationConfig* config, bool return_error_on_parse_failure) {
+  LITERT_LM_C_RETURN_IF_NULL(config);
+  config->return_error_on_parse_failure = return_error_on_parse_failure;
+  return kLiteRtLmStatusOk;
+}
+
 LiteRtLmStatusCode litert_lm_conversation_config_set_stream_tool_calls(
     LiteRtLmConversationConfig* config, bool stream_tool_calls,
     const char* channel_name) {
@@ -662,6 +670,10 @@ LiteRtLmStatusCode litert_lm_conversation_create(
     if (c_config->filter_channel_content_from_kv_cache.has_value()) {
       builder.SetFilterChannelContentFromKvCache(
           *c_config->filter_channel_content_from_kv_cache);
+    }
+    if (c_config->return_error_on_parse_failure.has_value()) {
+      builder.SetReturnErrorOnParseFailure(
+          *c_config->return_error_on_parse_failure);
     }
     builder.SetStreamToolCalls(c_config->stream_tool_calls,
                                c_config->stream_tool_calls_channel_name);

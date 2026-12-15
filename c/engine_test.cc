@@ -1289,6 +1289,9 @@ TEST(EngineCTest, CreateConversationConfig) {
   EXPECT_FLOAT_EQ(params.temperature(), 0.1f);
   EXPECT_EQ(params.seed(), 1234);
 
+  EXPECT_TRUE(
+      conversation->conversation->GetConfig().return_error_on_parse_failure());
+
   // 5. Test to see if the Conversation has the correct System Message.
   const auto& preface = std::get<litert::lm::JsonPreface>(
       conversation->conversation->GetConfig().GetPreface());
@@ -1492,6 +1495,10 @@ TEST(EngineCTest, CreateConversationConfigWithTools) {
   litert_lm_conversation_config_set_tools(conversation_config.get(),
                                           tools_json.c_str());
 
+  ASSERT_EQ(litert_lm_conversation_config_set_return_error_on_parse_failure(
+                conversation_config.get(), false),
+            kLiteRtLmStatusOk);
+
   // 3. Test to see if the Conversation has the correct tools.
   ConversationPtr conversation(
       CreateConversation(engine.get(), conversation_config.get()),
@@ -1501,6 +1508,8 @@ TEST(EngineCTest, CreateConversationConfigWithTools) {
   const auto& preface = std::get<litert::lm::JsonPreface>(
       conversation->conversation->GetConfig().GetPreface());
   EXPECT_EQ(preface.tools, nlohmann::ordered_json::parse(tools_json));
+  EXPECT_FALSE(
+      conversation->conversation->GetConfig().return_error_on_parse_failure());
 }
 
 TEST(EngineCTest, CreateConversationConfigWithInvalidTools) {
@@ -5127,6 +5136,11 @@ TEST(EngineCStatusTest, ConversationConfigSettersReturnStatus) {
            [](C* c) {
              return litert_lm_conversation_config_set_filter_channel_content_from_kv_cache(  // NOLINT
                  c, true);
+           }},
+          {"set_return_error_on_parse_failure",
+           [](C* c) {
+             return litert_lm_conversation_config_set_return_error_on_parse_failure(
+                 c, false);
            }},
           {"set_stream_tool_calls",
            [](C* c) {

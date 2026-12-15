@@ -1823,6 +1823,7 @@ LITERTLM_JNIEXPORT jlong JNICALL JNI_METHOD(nativeCreateConversation)(
     jstring channels_json_string, jstring extra_context_json_string,
     jboolean enable_constrained_decoding,
     jobject filter_channel_content_from_kv_cache_obj,
+    jobject return_error_on_parse_failure_obj,
     jstring overwrite_prompt_template, jstring lora_path_str,
     jstring audio_lora_path_str, jboolean prefill_preface_on_init,
     jint max_output_token, jobject thinking_config_obj,
@@ -1930,6 +1931,11 @@ LITERTLM_JNIEXPORT jlong JNICALL JNI_METHOD(nativeCreateConversation)(
         filter_channel_content_from_kv_cache_obj, boolean_value_mid);
     env->DeleteLocalRef(boolean_class);
     conversation_config_builder.SetFilterChannelContentFromKvCache(filter_val);
+  }
+
+  if (auto value = GetOptionalBoolean(env, return_error_on_parse_failure_obj);
+      value.has_value()) {
+    conversation_config_builder.SetReturnErrorOnParseFailure(*value);
   }
 
   if (enable_response_format) {

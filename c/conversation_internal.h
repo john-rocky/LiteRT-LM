@@ -73,6 +73,7 @@ struct LiteRtLmConversationConfig {
   std::string prompt_template;
   bool enable_constrained_decoding = false;
   std::optional<bool> filter_channel_content_from_kv_cache;
+  std::optional<bool> return_error_on_parse_failure;
   bool stream_tool_calls = false;
   std::string stream_tool_calls_channel_name = "tool_call";
   std::optional<litert::lm::ThinkingConfig> thinking_config;

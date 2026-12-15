@@ -217,6 +217,19 @@ litert_lm_conversation_config_set_filter_channel_content_from_kv_cache(
     LiteRtLmConversationConfig* config,
     bool filter_channel_content_from_kv_cache);
 
+// Sets how to handle tool calls that fail to parse.
+// @param config The config to modify.
+// @param return_error_on_parse_failure If true (the default), fail the message.
+//   If false, return the unparsed block as text with an `error` field.
+// @return kLiteRtLmStatusOk on success, or kLiteRtLmStatusInvalidArgument if
+//   `config` is NULL.
+//
+// Added in version 1.2.0.
+LITERT_LM_C_API_EXPORT
+LiteRtLmStatusCode
+litert_lm_conversation_config_set_return_error_on_parse_failure(
+    LiteRtLmConversationConfig* config, bool return_error_on_parse_failure);
+
 // Sets whether to stream tool call tokens.
 // @param config The config to modify.
 // @param stream_tool_calls Whether to stream tool call tokens.

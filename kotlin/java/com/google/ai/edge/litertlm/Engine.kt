@@ -203,6 +203,7 @@ class Engine(val engineConfig: EngineConfig) : AutoCloseable {
           conversationConfig.extraContext.toJsonObject().toString(),
           ExperimentalFlags.enableConversationConstrainedDecoding,
           ExperimentalFlags.filterChannelContentFromKvCache,
+          conversationConfig.returnErrorOnParseFailure,
           conversationConfig.chatTemplate ?: ExperimentalFlags.overwritePromptTemplate,
           conversationConfig.loraConfig?.loraPath,
           conversationConfig.loraConfig?.audioLoraPath,
