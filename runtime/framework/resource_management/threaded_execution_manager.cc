@@ -80,11 +80,10 @@
 namespace litert::lm {
 namespace {
 
-// The execution thread runs the model. YNNPACK puts buffers of up to 64 KiB on
-// the stack and can nest many of them, which overflows the 512 KiB default
-// stack of a secondary thread on Apple platforms. Unused stack pages take no
-// memory.
-constexpr size_t kExecutionThreadStackSize = 1024 * 1024;
+// The execution thread runs the model. YNNPACK nests stack buffers of up to
+// 64 KiB: a MiniCPM5-15B-A2.5B file uses 3.5 MiB on macOS. 8 MiB is the
+// usual glibc default. Untouched stack pages normally take no resident memory.
+constexpr size_t kExecutionThreadStackSize = 8 * 1024 * 1024;
 
 struct ActiveCallbackContext {
   const ThreadedExecutionManager* runner = nullptr;

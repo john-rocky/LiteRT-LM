@@ -687,7 +687,8 @@ TEST_P(ExecutionManagerTest, ThreadedPrefillRunsOnLargeStack) {
       [](absl::StatusOr<Responses> responses) { ASSERT_OK(responses); }));
   EXPECT_OK(execution_manager_->WaitUntilDone(task_id, absl::Seconds(3)));
 
-  EXPECT_GE(stack_size.load(std::memory_order_seq_cst), size_t{1024 * 1024});
+  EXPECT_GE(stack_size.load(std::memory_order_seq_cst),
+            size_t{8 * 1024 * 1024});
 }
 #endif  // defined(__APPLE__) || defined(__linux__)
 
